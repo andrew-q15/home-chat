@@ -96,33 +96,33 @@ app.delete('/api/stickers/group/:gid', (req, res) => {
 });
 
 // 上传贴纸（指定分组）
-const stickerStorage2 = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const token = req.headers.authorization;
-    const username = tokens[token];
-    if (!username) return cb(new Error('未登录'));
-    const user = state.users[username];
-    const gid = req.body.groupId;
-    if (!findUserGroup(user, gid)) return cb(new Error('分组不存在'));
-    const d = groupDir(user.id, gid);
-    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
-    cb(null, d);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname) || '.png';
-    cb(null, Date.now() + '-' + crypto.randomBytes(3).toString('hex') + ext);
-  },
-});
+// 使用内存存储避免 destination 回调中 req.body.groupId 因 multipart 解析顺序为 undefined
 const stickerUpload2 = multer({
-  storage: stickerStorage2,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024 },
   fileFilter: (req, file, cb) => cb(null, /\.(png|jpe?g|gif|webp)$/i.test(file.originalname || '')),
 });
-
 app.post('/api/stickers/upload', (req, res) => {
   stickerUpload2.single('file')(req, res, (err) => {
     if (err) return res.status(400).json({ ok: false, msg: err.message });
     if (!req.file) return res.status(400).json({ ok: false, msg: '没有文件' });
+    const token = req.headers.authorization;
+    const username = tokens[token];
+    if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
+    const user = state.users[username];
+    if (!user) return res.status(401).json({ ok: false, msg: '用户不存在' });
+    const gid = req.body.groupId;
+    if (!findUserGroup(user, gid)) return res.status(400).json({ ok: false, msg: '分组不存在' });
+    const d = groupDir(user.id, gid);
+    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+    const ext = path.extname(req.file.originalname) || '.png';
+    const fname = Date.now() + '-' + crypto.randomBytes(3).toString('hex') + ext;
+    const dest = path.join(d, fname);
+    try {
+      fs.writeFileSync(dest, req.file.buffer);
+    } catch (e) {
+      return res.status(500).json({ ok: false, msg: '保存失败: ' + e.message });
+    }
     res.json({ ok: true });
   });
 });

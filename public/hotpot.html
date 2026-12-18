@@ -94,10 +94,15 @@ window.socket = socket; // [橘域网修复] 统一暴露全局
           listEl.innerHTML = '空空如也，快去抢火锅吧！';
           return;
         }
-        var prices = { '🥩': 10, '🥔': 5, '🥬': 2, '🍄': 2, '🫚': -20 };
+        var prices = {
+          '🥩': 10, '🐟': 15, '🍫': 12, '🦞': 25, '🍖': 20,
+          '🍗': 5, '🍤': 6, '🥓': 5, '🍜': 5, '🥤': 6, '🧋': 3,
+          '🥦': 4, '🍄': 4, '🍪': 4, '🌽': 3, '🥚': 2, '🧅': 2,
+          '🥒': 2, '🥔': 5, '🥬': 2, '🌿': 1, '🫚': -20
+        };
         listEl.innerHTML = keys.map(emoji => {
-          var price = prices[emoji] || 0;
-          var btnText = price > 0 ? '卖 ' + price + '🍊' : '倒贴 20🍊';
+          var price = prices.hasOwnProperty(emoji) ? prices[emoji] : 1;
+          var btnText = price >= 0 ? '卖 ' + price + '🍊' : '倒贴 ' + Math.abs(price) + '🍊';
           return '<div class="inv-item">' +
             '<div><span class="emoji">' + emoji + '</span><span class="count">x ' + inv[emoji] + '</span></div>' +
             '<button onclick="sellItem(\'' + emoji + '\', 1)">' + btnText + '</button>' +

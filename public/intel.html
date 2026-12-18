@@ -448,7 +448,7 @@ window.socket = socket; // [橘域网修复] 统一暴露全局
         '<div class="kpi-grid">' +
           '<div class="kpi-item"><div class="label">今日情报</div><div class="value ' + countCls + '">' + count + ' / ' + quota + '</div></div>' +
           '<div class="kpi-item"><div class="label">连续达标</div><div class="value">' + (status.streak || 0) + ' 天</div></div>' +
-          '<div class="kpi-item"><div class="label">当前余额</div><div class="value ' + debtCls + '">' + status.oranges + ' 🍊</div></div>' +
+          '<div class="kpi-item"><div class="label">当前余额</div><div class="value ' + debtCls + '">' + status.oranges + ' 🍊 <span style="font-size:10px;color:#999">(绑:' + (status.bound||0) + ' 非绑:' + (status.tradeable||0) + ')</span></div></div>' +
           '<div class="kpi-item"><div class="label">累计欠账</div><div class="value ' + (status.debt ? 'warn' : '') + '">' + (status.debt || 0) + ' 🍊</div></div>' +
         '</div>' +
         '<div class="kpi-actions">' +

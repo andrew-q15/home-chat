@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>网址分享</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; color: #333; line-height: 1.6; padding: 16px; max-width: 800px; margin: 0 auto; }
+h1 { text-align: center; margin: 20px 0; color: #e67e22; font-size: 1.5em; }
+.form-card { background: #fff; border-radius: 12px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+.form-card h2 { font-size: 1.1em; margin-bottom: 12px; color: #555; }
+.form-group { margin-bottom: 12px; }
+.form-group label { display: block; font-size: 0.9em; color: #666; margin-bottom: 4px; }
+.form-group input, .form-group textarea { width: 100%; padding: 10px 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 0.95em; transition: border-color 0.2s; }
+.form-group input:focus, .form-group textarea:focus { outline: none; border-color: #e67e22; }
+.form-group textarea { resize: vertical; min-height: 60px; }
+.btn-submit { width: 100%; padding: 12px; background: #e67e22; color: #fff; border: none; border-radius: 8px; font-size: 1em; cursor: pointer; transition: background 0.2s; }
+.btn-submit:hover { background: #d35400; }
+.btn-submit:disabled { background: #ccc; cursor: not-allowed; }
+.link-list { list-style: none; }
+.link-item { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); transition: transform 0.15s; }
+.link-item:hover { transform: translateY(-1px); }
+.link-title { font-size: 1.05em; font-weight: 600; margin-bottom: 4px; }
+.link-title a { color: #2c3e50; text-decoration: none; word-break: break-all; }
+.link-title a:hover { color: #e67e22; }
+.link-url { font-size: 0.85em; color: #888; margin-bottom: 6px; word-break: break-all; }
+.link-desc { font-size: 0.9em; color: #555; margin-bottom: 8px; }
+.link-meta { font-size: 0.8em; color: #aaa; display: flex; justify-content: space-between; align-items: center; }
+.btn-delete { background: none; border: 1px solid #e74c3c; color: #e74c3c; padding: 4px 10px; border-radius: 6px; font-size: 0.8em; cursor: pointer; transition: all 0.2s; }
+.btn-delete:hover { background: #e74c3c; color: #fff; }
+.empty-tip { text-align: center; color: #aaa; padding: 40px 0; font-size: 0.95em; }
+.toast { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); background: #333; color: #fff; padding: 10px 24px; border-radius: 8px; font-size: 0.9em; z-index: 999; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+.toast.show { opacity: 1; }
+@media (max-width: 480px) {
+  body { padding: 10px; }
+  h1 { font-size: 1.3em; }
+  .form-card, .link-item { padding: 14px; }
+}
+</style>
+</head>
+<body>
+<h1>🔗 网址分享</h1>
+
+<div class="form-card">
+  <h2>添加新链接</h2>
+  <form id="linkForm">
+    <div class="form-group">
+      <label for="title">标题 *</label>
+      <input type="text" id="title" maxlength="100" required placeholder="输入链接标题">
+    </div>
+    <div class="form-group">
+      <label for="url">网址 *</label>
+      <input type="url" id="url" maxlength="500" required placeholder="https://example.com">
+    </div>
+    <div class="form-group">
+      <label for="description">描述</label>
+      <textarea id="description" maxlength="300" placeholder="简单描述这个链接（可选）"></textarea>
+    </div>
+    <div class="form-group">
+      <label for="submittedBy">提交者</label>
+      <input type="text" id="submittedBy" maxlength="50" placeholder="你的名字（可选）">
+    </div>
+    <button type="submit" class="btn-submit" id="submitBtn">添加链接</button>
+  </form>
+</div>
+
+<ul class="link-list" id="linkList"></ul>
+<div class="toast" id="toast"></div>
+
+<script>
+const API = '/api/links';
+const listEl = document.getElementById('linkList');
+const form = document.getElementById('linkForm');
+const submitBtn = document.getElementById('submitBtn');
+const toastEl = document.getElementById('toast');
+
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  setTimeout(() => toastEl.classList.remove('show'), 2000);
+}
+
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s || '';
+  return d.innerHTML;
+}
+
+function formatTime(iso) {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    const pad = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  } catch { return iso; }
+}
+
+function renderLinks(links) {
+  if (!links || links.length === 0) {
+    listEl.innerHTML = '<li class="empty-tip">暂无链接，快来分享第一个吧 ✨</li>';
+    return;
+  }
+  listEl.innerHTML = links.map(link => `
+    <li class="link-item" data-id="${escapeHtml(link.id)}">
+      <div class="link-title"><a href="${escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.title)}</a></div>
+      <div class="link-url">${escapeHtml(link.url)}</div>
+      ${link.description ? '<div class="link-desc">' + escapeHtml(link.description) + '</div>' : ''}
+      <div class="link-meta">
+        <span>${escapeHtml(link.submittedBy || '匿名')} · ${formatTime(link.createdAt)}</span>
+        <button class="btn-delete" onclick="deleteLink('${escapeHtml(link.id)}')">删除</button>
+      </div>
+    </li>
+  `).join('');
+}
+
+async function loadLinks() {
+  try {
+    const res = await fetch(API);
+    const json = await res.json();
+    if (json.ok) renderLinks(json.data);
+    else showToast('加载失败: ' + (json.msg || '未知错误'));
+  } catch (e) {
+    showToast('网络错误，无法加载链接');
+  }
+}
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const title = document.getElementById('title').value.trim();
+  const url = document.getElementById('url').value.trim();
+  const description = document.getElementById('description').value.trim();
+  const submittedBy = document.getElementById('submittedBy').value.trim();
+  if (!title || !url) { showToast('请填写标题和网址'); return; }
+  submitBtn.disabled = true;
+  submitBtn.textContent = '提交中...';
+  try {
+    const res = await fetch(API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, url, description, submittedBy })
+    });
+    const json = await res.json();
+    if (json.ok) {
+      showToast('添加成功');
+      form.reset();
+      loadLinks();
+    } else {
+      showToast(json.msg || '添加失败');
+    }
+  } catch {
+    showToast('网络错误');
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = '添加链接';
+  }
+});
+
+window.deleteLink = async function(id) {
+  if (!confirm('确定删除这条链接吗？')) return;
+  try {
+    const res = await fetch(API + '/' + encodeURIComponent(id), { method: 'DELETE' });
+    const json = await res.json();
+    if (json.ok) { showToast('已删除'); loadLinks(); }
+    else showToast(json.msg || '删除失败');
+  } catch {
+    showToast('网络错误');
+  }
+};
+
+loadLinks();
+</script>
+</body>
+</html>

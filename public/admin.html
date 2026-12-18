@@ -285,7 +285,7 @@
           
           return '<tr onclick="openUserModal(\'' + u.name + '\')">' +
             '<td><b>' + u.displayName + '</b> (' + u.name + ') ' + badges + '</td>' +
-            '<td style="color:#fbbf24;font-weight:bold;">' + u.oranges.toFixed(2) + ' 🍊</td>' +
+            '<td style="color:#fbbf24;font-weight:bold;">' + u.oranges.toFixed(2) + ' 🍊<br><span style="font-size:10px;color:#999;font-weight:normal">绑:' + (u.bound||0).toFixed(2) + ' 非绑:' + (u.tradeable||0).toFixed(2) + '</span></td>' +
             '<td>' + (u.banned ? '❌ 封禁' : '✅ 正常') + '</td>' +
           '</tr>';
         }).join('');
@@ -336,5 +336,80 @@
   loadData();
 })();
 </script>
+
+
+<div style="background:#1e293b; border:1px solid #334155; border-radius:12px; padding:20px; margin-top:30px;">
+  <h2 style="margin:0 0 16px; color:#38bdf8;">📢 公告管理</h2>
+  <div style="display:flex; gap:10px; margin-bottom:16px; flex-wrap:wrap;">
+    <input id="ann-title" placeholder="公告标题" style="flex:1; min-width:200px; padding:10px; border-radius:6px; background:#0f172a; color:#fff; border:1px solid #475569; outline:none;">
+    <button onclick="__saveAnnouncement()" style="padding:10px 20px; background:#38bdf8; color:#000; border:none; border-radius:6px; cursor:pointer; font-weight:bold;">发布新公告</button>
+  </div>
+  <textarea id="ann-content" placeholder="公告内容（支持换行）" rows="3" style="width:100%; padding:10px; border-radius:6px; background:#0f172a; color:#fff; border:1px solid #475569; outline:none; resize:vertical; margin-bottom:12px;"></textarea>
+  <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin-bottom:16px; color:#cbd5e1; font-size:14px;">
+    <input type="checkbox" id="ann-published" checked style="width:16px; height:16px;"> 立即发布（取消勾选则保存为草稿）
+  </label>
+  <div id="ann-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+</div>
+<script>
+(function(){
+  var token = localStorage.getItem("token");
+  var editingId = null;
+  window.__loadAnnouncements = async function() {
+    try {
+      var res = await fetch("/api/admin/announcements", { headers: { "Authorization": token } });
+      var d = await res.json();
+      var list = document.getElementById("ann-list");
+      list.innerHTML = d.announcements.map(function(a){
+        var time = new Date(a.updatedAt).toLocaleString("zh-CN");
+        var status = a.published ? "<span style=\"color:#10b981;\">✅ 已发布</span>" : "<span style=\"color:#f59e0b;\">📝 草稿</span>";
+        return "<div style=\"background:#0f172a; padding:14px; border-radius:8px; border:1px solid #334155;\">" +
+          "<div style=\"display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;\">" +
+            "<b style=\"color:#f8fafc; font-size:16px;\">" + (a.title||"").replace(/</g,"&lt;") + "</b>" +
+            "<span style=\"font-size:12px;\">" + status + "</span></div>" +
+          "<div style=\"color:#94a3b8; font-size:13px; white-space:pre-wrap; margin-bottom:10px;\">" + (a.content||"").replace(/</g,"&lt;") + "</div>" +
+          "<div style=\"display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#64748b;\">" +
+            "<span>作者: " + (a.author||"-") + " | 更新: " + time + "</span>" +
+            "<span style=\"display:flex; gap:6px;\">" +
+              "<button onclick=\"__editAnnouncement('" + a.id + "')\" style=\"padding:4px 12px; background:#475569; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:12px;\">编辑</button>" +
+              "<button onclick=\"__deleteAnnouncement('" + a.id + "')\" style=\"padding:4px 12px; background:#ef4444; color:#fff; border:none; border-radius:4px; cursor:pointer; font-size:12px;\">删除</button>" +
+            "</span></div></div>";
+      }).join("");
+    } catch(e) { console.error(e); }
+  };
+  window.__saveAnnouncement = async function() {
+    var title = document.getElementById("ann-title").value.trim();
+    var content = document.getElementById("ann-content").value.trim();
+    var published = document.getElementById("ann-published").checked;
+    try {
+      var body = { title: title, content: content, published: published };
+      if (editingId) body.id = editingId;
+      var res = await fetch("/api/admin/announcements", { method: "POST", headers: { "Authorization": token, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      var d = await res.json();
+      if (d.ok) { alert(d.msg); document.getElementById("ann-title").value = ""; document.getElementById("ann-content").value = ""; document.getElementById("ann-published").checked = true; editingId = null; __loadAnnouncements(); } else { alert("操作失败: " + d.msg); }
+    } catch(e) { alert("网络错误"); }
+  };
+  window.__editAnnouncement = async function(id) {
+    try {
+      var res = await fetch("/api/admin/announcements", { headers: { "Authorization": token } });
+      var d = await res.json();
+      var ann = d.announcements.find(function(a){ return a.id === id; });
+      document.getElementById("ann-title").value = ann.title;
+      document.getElementById("ann-content").value = ann.content;
+      document.getElementById("ann-published").checked = ann.published;
+      editingId = id;
+      document.querySelector("[onclick=\"__saveAnnouncement()\"]").textContent = "更新公告";
+    } catch(e) { alert("加载失败"); }
+  };
+  window.__deleteAnnouncement = async function(id) {
+    try {
+      var res = await fetch("/api/admin/announcements/" + id, { method: "DELETE", headers: { "Authorization": token } });
+      var d = await res.json();
+      if (d.ok) { alert("已删除"); __loadAnnouncements(); } else { alert("删除失败: " + d.msg); }
+    } catch(e) { alert("网络错误"); }
+  };
+  if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", function(){ setTimeout(__loadAnnouncements, 600); }); } else { setTimeout(__loadAnnouncements, 600); }
+})();
+</script>
+
 </body>
 </html>

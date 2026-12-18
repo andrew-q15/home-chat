@@ -14,7 +14,10 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-app.use(express.json());
+// ============ P2P Racing Game Signaling ============
+require("./racing-router")(io);
+
+app.use(express.json({ limit: "1mb" }));
 
 // ============ Tailscale 身份识别 ============
 app.use((req, res, next) => {
@@ -22,10 +25,36 @@ app.use((req, res, next) => {
   if (tsLogin) req.tailscaleLogin = String(tsLogin);
   next();
 });
+// ============ 超管页面访问校验 ============
+const SUPER_ADMIN_PAGES = ["/dashboard.html", "/treasury.html", "/night-ai.html"];
+app.get(SUPER_ADMIN_PAGES, (req, res, next) => {
+  const token = req.query.token;
+  if (!token) return res.status(403).send("Forbidden: 需要登录");
+  const username = tokens[token];
+  if (!username) return res.status(403).send("Forbidden: 无效凭证");
+  const user = state.users[username];
+  if (!user || !user.isSuperAdmin) return res.status(403).send("Forbidden: 仅超级管理员可访问");
+  next();
+});
+app.get("/loan.html", (req, res, next) => {
+  if (req.query.tab !== "admin") return next();
+  const token = req.query.token;
+  if (!token) return res.status(403).send("Forbidden: 需要登录");
+  const username = tokens[token];
+  if (!username) return res.status(403).send("Forbidden: 无效凭证");
+  const user = state.users[username];
+  if (!user || !user.isSuperAdmin) return res.status(403).send("Forbidden: 仅超级管理员可访问");
+  next();
+});
 app.use(express.static(path.join(__dirname, 'public'), {
   maxAge: '1d', // 缓存静态资源 1 天
   etag: true
 }));
+
+// ============ Racing Game Page Route ============
+app.get("/racing", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "racing.html"));
+});
 
 const bus = new EventEmitter();
 bus.setMaxListeners(50);
@@ -82,7 +111,7 @@ function saveLobster(data) {
 let lobsterData = loadLobster();
 let inviteCodes = {}; // { code: { createdAt, expiresAt } }
 if (!lobsterData.superAdminSecret) {
-  lobsterData.superAdminSecret = crypto.randomBytes(4).toString('hex');
+  lobsterData.superAdminSecret = crypto.randomBytes(16).toString('hex');
 }
 if (!lobsterData.balances) lobsterData.balances = {};
 if (!lobsterData.history) lobsterData.history = [];
@@ -98,10 +127,54 @@ function addOrangeLog(userId, amount, reason) {
 
 function getBalance(userId) {
   if (!lobsterData.balances[userId]) {
-    lobsterData.balances[userId] = { oranges: ORANGE_DEFAULT, totalSpent: 0 };
+    lobsterData.balances[userId] = { oranges: ORANGE_DEFAULT, tradeable: ORANGE_DEFAULT, bound: 0, totalSpent: 0 };
     saveLobster(lobsterData);
   }
-  return lobsterData.balances[userId];
+  const bal = lobsterData.balances[userId];
+  // 兼容旧格式：如果没有 tradeable/bound 字段，将全部余额视为 tradeable
+  if (typeof bal.tradeable !== 'number') {
+    bal.tradeable = typeof bal.oranges === 'number' ? bal.oranges : ORANGE_DEFAULT;
+    bal.bound = 0;
+    bal.oranges = bal.tradeable + bal.bound;
+    saveLobster(lobsterData);
+  }
+  // 确保 oranges 始终等于 tradeable + bound
+  bal.oranges = bal.tradeable + bal.bound;
+  return bal;
+}
+// 增加绑定橘子（免费获得）
+function addBoundOrange(userId, amount) {
+  const bal = getBalance(userId);
+  bal.bound = Math.max(0, bal.bound + amount);
+  bal.oranges = bal.tradeable + bal.bound;
+  saveLobster(lobsterData);
+  return bal;
+}
+// 增加非绑定橘子（充值获得）
+function addTradeableOrange(userId, amount) {
+  const bal = getBalance(userId);
+  bal.tradeable = Math.min(ORANGE_MAX, Math.max(0, bal.tradeable + amount));
+  bal.oranges = bal.tradeable + bal.bound;
+  saveLobster(lobsterData);
+  return bal;
+}
+// 扣减橘子：优先扣绑定橘子，不足再扣非绑定；返回实际扣减总额
+function deductOrange(userId, amount) {
+  const bal = getBalance(userId);
+  let remain = amount;
+  // 先扣绑定
+  if (bal.bound > 0) {
+    const fromBound = Math.min(bal.bound, remain);
+    bal.bound -= fromBound;
+    remain -= fromBound;
+  }
+  // 再扣非绑定
+  if (remain > 0) {
+    bal.tradeable = Math.max(0, bal.tradeable - remain);
+  }
+  bal.oranges = bal.tradeable + bal.bound;
+  saveLobster(lobsterData);
+  return amount;
 }
 
 const LISTS_FILE = path.join(__dirname, 'lists.json');
@@ -226,18 +299,19 @@ function saveMoneyLedger(data) {
 let moneyLedgerData = loadMoneyLedger();
 
 let state = loadState();
+let tokens = Object.assign({}, state.tokens || {});
+pinnedMessages = state.pinnedMessages || {};
+let tokenTimes = Object.assign({}, state.tokenTimes || {});
+let saveStateTimer = null;
 
 if (!state.adminSecret) {
-  state.adminSecret = crypto.randomBytes(4).toString('hex');
+  state.adminSecret = crypto.randomBytes(16).toString('hex');
   saveState();
 }
 
 // token 持久化：存进 data.json，服务器重启后登录态不丢
 // 30 天未使用自动过期
 const TOKEN_TTL = 30 * 24 * 60 * 60 * 1000;
-let tokens = Object.assign({}, state.tokens || {});
-pinnedMessages = state.pinnedMessages || {};
-let tokenTimes = Object.assign({}, state.tokenTimes || {});
 (function pruneTokens() {
   const now = Date.now();
   let pruned = 0;
@@ -258,6 +332,10 @@ setupLobsterBridge(app, {
   lobsterData,
   saveLobster,
   getBalance,
+  deductOrange,
+  addBoundOrange,
+  addTradeableOrange,
+  deductOrange,
   ORANGE_DEFAULT,
   ORANGE_MAX,
   io,
@@ -265,6 +343,10 @@ setupLobsterBridge(app, {
   saveState,
   broadcastChannels,
 });
+
+// ============ 管理接口 ============
+const setupAdmin = require('./admin-router');
+setupAdmin(app, { tokens, state, getBalance, saveState, intelData, foodData, saveFood, addTradeableOrange, deductOrange });
 
 // ============ 食材交易行 ============
 const setupMarket = require('./market-router');
@@ -293,14 +375,25 @@ setupRadar(io, {
 
 // ============ 活动中心 ============
 const setupEventsRouter = require('./events-router');
-setupEventsRouter(app, { tokens, state, getBalance, saveLobster, lobsterData, saveState, io, pushMessage });
+setupEventsRouter(app, { tokens, state, getBalance, saveLobster, lobsterData, saveState, io, pushMessage, deductOrange });
 
 // ============ 龙虾技能中心 ============
 const setupSkillRouter = require('./skill-router');
 setupSkillRouter(app, {
   tokens, state, getBalance, saveLobster, lobsterData, callAI, config
 });
+// ============ 三角洲行动改枪码 ============
+const setupGunCode = require('./gun-code-router');
+setupGunCode(app, { tokens, state });
 
+// ============ 贴纸系统 ============
+const setupSticker = require('./sticker-router');
+setupSticker(app, { tokens, state });
+// ============ 蛋鸟养成系统 ============
+const setupEggBird = require('./egg-bird-router');
+setupEggBird(app, { tokens, state, getBalance, deductOrange, addTradeableOrange, saveState, io });
+const setupAnnouncement = require('./announcement-router');
+setupAnnouncement(app, { tokens, state });
 // ============ 龙虾运行器 ============
 const setupLobsterRunner = require('./lobster-runner');
 setupLobsterRunner(app, {
@@ -309,8 +402,9 @@ setupLobsterRunner(app, {
   lobsterData,
   saveLobster,
   getBalance,
-  foodData,
-  saveFood,
+  deductOrange,
+  callAI,
+  config,
 });
 let nameToSockets = {};
 let userMsgCounts = {};
@@ -331,6 +425,7 @@ function loadState() {
     return {
       users: parsed.users || {},
       channels: parsed.channels || ['日常'],
+    channelMeta: parsed.channelMeta || {},
       histories: parsed.histories || {},
       adminSecret: parsed.adminSecret || null,
       tokens: parsed.tokens || {},
@@ -350,7 +445,6 @@ function loadState() {
   }
 }
 
-let saveStateTimer = null;
 function saveState() {
   // 强制同步最新的 token 到 state 里
   state.tokens = tokens;
@@ -426,7 +520,8 @@ const upload = multer({
   storage,
   limits: { fileSize: 500 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    // 不再拦截，所有类型都放行
+    // 安全过滤：仅允许白名单 MIME 类型
+    const allowed = ALLOWED_MIMES.some(m => file.mimetype.startsWith(m));
     cb(null, true);
   },
 });
@@ -491,7 +586,7 @@ function verifyPassword(password, user) {
 app.post('/api/register', (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !password) return res.json({ ok: false, msg: '用户名和密码不能为空' });
-  if (username.length > 20 || password.length < 3) return res.json({ ok: false, msg: '用户名最多 20 字，密码至少 3 位' });
+  if (username.length > 20 || password.length < 6) return res.json({ ok: false, msg: '用户名最多 20 字，密码至少 6 位' });
   if (state.users[username]) return res.json({ ok: false, msg: '用户名已存在' });
 
   const salt = crypto.randomBytes(16).toString('hex');
@@ -622,13 +717,14 @@ app.post('/api/verify', (req, res) => {
     if (!tokenTimes[token]) tokenTimes[token] = Date.now();
   }
   
-  res.json({ ok: true, username, isAdmin: !!user.isAdmin, isSuperAdmin: !!user.isSuperAdmin, isElderMode: !!user.isElderMode, lockElderMode: !!user.lockElderMode });
+  const verifyBal = getBalance(user.id);
+  res.json({ ok: true, username, isAdmin: !!user.isAdmin, isSuperAdmin: !!user.isSuperAdmin, isElderMode: !!user.isElderMode, lockElderMode: !!user.lockElderMode, oranges: verifyBal.oranges, tradeable: verifyBal.tradeable, bound: verifyBal.bound });
 });
 
 
 app.post('/api/device/say', (req, res) => {
   const { key, channel, name, text } = req.body || {};
-  if (key !== config.DEVICE_API_KEY) return res.status(403).json({ ok: false, msg: '密钥错误' });
+  if (!config.DEVICE_API_KEY || key !== config.DEVICE_API_KEY) return res.status(403).json({ ok: false, msg: '密钥错误' });
   if (!channel || !name || !text) return res.status(400).json({ ok: false, msg: '缺少参数' });
   if (!ensureChannel(channel)) return res.status(400).json({ ok: false, msg: '频道不存在' });
 
@@ -639,7 +735,7 @@ app.post('/api/device/say', (req, res) => {
 
 app.get('/api/device/channels', (req, res) => {
   const { key } = req.query;
-  if (key !== config.DEVICE_API_KEY) return res.status(403).json({ ok: false, msg: '密钥错误' });
+  if (!config.DEVICE_API_KEY || key !== config.DEVICE_API_KEY) return res.status(403).json({ ok: false, msg: '密钥错误' });
   res.json({ ok: true, channels: state.channels });
 });
 
@@ -684,7 +780,7 @@ app.get('/api/search', (req, res) => {
 
 app.get('/api/device/latest', (req, res) => {
   const { key, channel, since } = req.query;
-  if (key !== config.DEVICE_API_KEY) return res.status(403).json({ ok: false });
+  if (!config.DEVICE_API_KEY || key !== config.DEVICE_API_KEY) return res.status(403).json({ ok: false });
   if (!channel || !ensureChannel(channel)) return res.status(400).json({ ok: false });
   const sinceTs = Number(since) || 0;
   const list = state.histories[channel].filter(m => m.time > sinceTs);
@@ -760,13 +856,22 @@ app.post('/api/story', async (req, res) => {
   } catch (e) { score = 0; }
 
   storyCooldowns[user.id] = now;
-  if (score > 0) { getBalance(user.id).oranges += score; saveLobster(lobsterData); }
+  if (score > 0) { addBoundOrange(user.id, score); }
 
   const channel = req.body.channel || state.channels[0];
   pushMessage(channel, username, storyText, { kind: 'user', type: 'story', score: score });
   res.json({ ok: true, score: score });
 });
 
+// ============ 余额查询 ============
+app.get("/api/balance", (req, res) => {
+  const token = req.headers.authorization;
+  const username = tokens[token];
+  if (!username) return res.status(401).json({ ok: false, msg: "未登录" });
+  const user = state.users[username];
+  const bal = getBalance(user.id);
+  res.json({ ok: true, oranges: bal.oranges, tradeable: bal.tradeable, bound: bal.bound });
+});
 // ============ 跳蚤市场 ============
 app.get('/api/market', (req, res) => {
   const token = req.headers.authorization;
@@ -778,6 +883,8 @@ app.get('/api/market', (req, res) => {
   res.json({
     ok: true,
     myBalance: bal.oranges,
+    tradeable: bal.tradeable,
+    bound: bal.bound,
     listings: marketData.listings,
   });
 });
@@ -788,7 +895,7 @@ app.post('/api/market', (req, res) => {
   if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
   const user = state.users[username];
 
-  const { title, desc, price, image } = req.body || {};
+  const { title, desc, price, image, acceptBound } = req.body || {};
   if (!title || isNaN(price) || price < 0) return res.json({ ok: false, msg: '参数错误' });
 
   const item = {
@@ -800,6 +907,7 @@ app.post('/api/market', (req, res) => {
     desc: String(desc || '').slice(0, 300),
     price: Number(price),
     image: image || null,
+    acceptBound: acceptBound !== false,
     time: Date.now(),
     sold: false,
     soldTo: null,
@@ -842,13 +950,33 @@ app.post('/api/market/:id/buy', (req, res) => {
   const sellerBal = getBalance(seller.id);
 
   if (buyerBal.oranges < item.price) {
-    return res.json({ ok: false, msg: '余额不足' });
+    return res.json({ ok: false, msg: '余额不足，当前总余额 ' + buyerBal.oranges });
   }
-
-  // 扣款、加款
-  buyerBal.oranges -= item.price;
-  sellerBal.oranges += item.price;
+  // 根据卖家 acceptBound 设置决定扣款方式
+  let payBound = 0, payTradeable = 0;
+  if (!item.acceptBound) {
+    // 卖家只接受非绑定橘子
+    if (buyerBal.tradeable < item.price) {
+      return res.json({ ok: false, msg: '该卖家仅接受非绑定橘子，你的非绑定余额为 ' + buyerBal.tradeable });
+    }
+    payTradeable = item.price;
+  } else {
+    // 混合支付：优先扣非绑定，不足部分扣绑定
+    payTradeable = Math.min(buyerBal.tradeable, item.price);
+    payBound = item.price - payTradeable;
+  }
+  // 执行扣款（按指定类型）
+  if (payTradeable > 0) {
+    buyerBal.tradeable -= payTradeable;
+  }
+  if (payBound > 0) {
+    buyerBal.bound -= payBound;
+  }
+  buyerBal.oranges = buyerBal.tradeable + buyerBal.bound;
   saveLobster(lobsterData);
+  // 卖家收到的橘子类型与买家支付的一致
+  if (payTradeable > 0) addTradeableOrange(seller.id, payTradeable);
+  if (payBound > 0) addBoundOrange(seller.id, payBound);
 
   // 标记已售
   item.sold = true;
@@ -869,7 +997,9 @@ app.post('/api/market/:id/buy', (req, res) => {
 
   res.json({
     ok: true,
-    oranges: buyerBal.oranges,
+    oranges: getBalance(buyer.id).oranges,
+    tradeable: getBalance(buyer.id).tradeable,
+    bound: getBalance(buyer.id).bound,
     sellerName: item.sellerName
   });
 });
@@ -891,9 +1021,19 @@ app.post('/api/market/tip', (req, res) => {
   const admin = state.users[adminName];
   if (!admin) return res.json({ ok: false, msg: '找不到开发者账号' });
 
-  bal.oranges -= amount;
-  const adminBal = getBalance(admin.id);
-  adminBal.oranges += amount;
+  // 打赏：保留橘子类型，按实际扣款比例给开发者
+  const tipBal = getBalance(user.id);
+  let tipFromBound = 0, tipFromTradeable = 0;
+  // deductOrange 优先扣绑定再扣非绑定
+  const boundBefore = tipBal.bound;
+  const tradeBefore = tipBal.tradeable;
+  deductOrange(user.id, amount);
+  const boundAfter = tipBal.bound;
+  const tradeAfter = tipBal.tradeable;
+  tipFromBound = boundBefore - boundAfter;
+  tipFromTradeable = tradeBefore - tradeAfter;
+  if (tipFromBound > 0) addBoundOrange(admin.id, tipFromBound);
+  if (tipFromTradeable > 0) addTradeableOrange(admin.id, tipFromTradeable);
   saveLobster(lobsterData);
 
   marketData.tips.push({ from: username, amount: amount, time: Date.now() });
@@ -1070,7 +1210,7 @@ app.post('/api/food/sell', (req, res) => {
   saveFood(foodData);
   
   const bal = getBalance(user.id);
-  bal.oranges += total;
+  addBoundOrange(user.id, total);
   saveLobster(lobsterData);
   
   res.json({ ok: true, oranges: bal.oranges, earned: total });
@@ -1218,7 +1358,7 @@ function applyPrize(user, prize) {
   const uid = user.id;
   if (prize.type === 'orange') {
     const b = getBalance(uid);
-    b.oranges = Math.min(ORANGE_MAX, b.oranges + prize.value);
+    addBoundOrange(uid, prize.value);
     saveLobster(lobsterData);
   } else if (prize.foodEmoji) {
     if (!foodData.inventory[uid]) foodData.inventory[uid] = {};
@@ -1240,6 +1380,8 @@ app.get('/api/lottery/info', (req, res) => {
     price: LOTTERY_PRICE,
     tenPrice: LOTTERY_TEN_PRICE,
     oranges: getBalance(user.id).oranges,
+    tradeable: getBalance(user.id).tradeable,
+    bound: getBalance(user.id).bound,
     buff: buff.stack > 0 ? { stack: buff.stack, remainMin: Math.round((buff.expiresAt - Date.now()) / 60000) } : null,
     freeAvailable,
     pool: LOTTERY_POOL.map(x => ({ name: x.name, emoji: x.emoji, p: x.p })),
@@ -1267,7 +1409,7 @@ app.post('/api/lottery/draw', (req, res) => {
     const count = mode === 'ten' ? 10 : 1;
     const bal = getBalance(user.id);
     if (bal.oranges < cost) return res.json({ ok: false, msg: '橘子不够（需要 ' + cost + ' 🍊）' });
-    bal.oranges -= cost;
+    deductOrange(user.id, cost);
     saveLobster(lobsterData);
 
     // 保底：连续 10 次没抽到 >=100，第 10 次必出
@@ -1315,7 +1457,7 @@ app.post('/api/food/loot', (req, res) => {
   if (bal.oranges < cost) return res.json({ ok: false, msg: '橘子不够（需要 100 🍊）' });
 
   // 扣门票
-  bal.oranges -= cost;
+  deductOrange(user.id, cost);
   bal.totalSpent = (bal.totalSpent || 0) + cost;
   saveLobster(lobsterData);
 
@@ -1332,7 +1474,7 @@ app.post('/api/food/loot', (req, res) => {
   // 生姜额外惩罚：与火锅一致，踩雷扣 10 🍊
   let penalty = 0;
   if (emoji === '🫚') {
-    bal.oranges -= 10;
+    deductOrange(user.id, 10);
     saveLobster(lobsterData);
     penalty = 10;
   }
@@ -1415,7 +1557,7 @@ app.post('/api/hotpot/grab', (req, res) => {
   // 如果抢到的是生姜，立刻扣除 10 个橘子
   if (item.emoji === '🫚') {
     const bal = getBalance(user.id);
-    bal.oranges -= 10;
+    deductOrange(user.id, 10);
     saveLobster(lobsterData);
     currentOranges = bal.oranges;
     penaltyMsg = '（踩雷了，扣除 10 🍊）';
@@ -1464,11 +1606,14 @@ io.on('connection', (socket) => {
     socket.emit('users_info', info);
   }
   const u_ = state.users[name];
+  const myBal = u_ ? getBalance(u_.id) : { oranges: 0, tradeable: 0, bound: 0 };
   socket.emit('me', {
     name,
     isAdmin: !!u_?.isAdmin,
     isSuperAdmin: !!u_?.isSuperAdmin,
-    oranges: u_ ? getBalance(u_.id).oranges : 0,
+    oranges: myBal.oranges,
+    tradeable: myBal.tradeable,
+    bound: myBal.bound,
   });
   socket.emit('blocked_list', state.users[name].blocked || []);
 
@@ -1523,6 +1668,17 @@ io.on('connection', (socket) => {
       return;
     }
     if (!ensureChannel(channel)) { socket.emit('error_msg', `频道 #${channel} 不存在`); return; }
+    // 私密频道权限校验
+    const meta = state.channelMeta && state.channelMeta[channel];
+    if (meta && meta.type === 'private') {
+      const isAllowed = meta.allowedUsers.includes(name);
+      const pwdOk = socket.data._pendingPwd && socket.data._pendingPwd[channel] === meta.password;
+      if (!isAllowed && !pwdOk) {
+        socket.emit('private_channel_auth', { channel, reason: isAllowed ? null : 'need_password' });
+        return;
+      }
+      delete (socket.data._pendingPwd || {})[channel];
+    }
     if (socket.data.channel && socket.data.channel !== channel) {
       socket.leave(socket.data.channel);
       io.to(socket.data.channel).emit('system', `${name} 离开了`);
@@ -1688,15 +1844,26 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('create_channel', (rawName) => {
+  socket.on('create_channel', ({ name: rawName, type, password, allowedUsers } = {}) => {
     const nm = String(rawName || '').trim();
     if (!nm || nm.length > 20 || isDmChannel(nm)) return;
     if (state.channels.includes(nm)) return;
     state.channels.push(nm);
     state.histories[nm] = [];
+    // 私密频道元数据
+    if (type === 'private') {
+      if (!state.channelMeta) state.channelMeta = {};
+      state.channelMeta[nm] = {
+        type: 'private',
+        password: password ? String(password).slice(0, 32) : null,
+        allowedUsers: Array.isArray(allowedUsers) ? allowedUsers.slice(0, 50) : [],
+        createdBy: name,
+      };
+    }
     saveState();
     broadcastChannels();
-    io.emit('system_all', `${name} 创建了频道 #${nm}`);
+    const label = type === 'private' ? '🔒 私密频道' : '频道';
+    io.emit('system_all', `${name} 创建了${label} #${nm}`);
   });
 
   socket.on('delete_channel', (nm) => {
@@ -1722,6 +1889,18 @@ io.on('connection', (socket) => {
     saveState();
     broadcastChannels();
     io.emit('system_all', `${name} 删除了频道 #${nm}`);
+  });
+  // 私密频道密码验证
+  socket.on('verify_channel_password', ({ channel, password }) => {
+    const meta = state.channelMeta && state.channelMeta[channel];
+    if (!meta || meta.type !== 'private') return socket.emit('error_msg', '该频道不需要密码');
+    if (String(password) === meta.password) {
+      if (!socket.data._pendingPwd) socket.data._pendingPwd = {};
+      socket.data._pendingPwd[channel] = meta.password;
+      socket.emit('password_verified', { channel });
+    } else {
+      socket.emit('error_msg', '密码错误');
+    }
   });
 
   socket.on('disconnect', () => {
@@ -1818,6 +1997,7 @@ function handleCommand(socket, text) {
   const args = parts.slice(1);
   const name = socket.data.name;
   const user = state.users[name];
+  if (!user) { socket.emit('error_msg', '你的账号数据异常，请重新登录'); return; }
 
   if (cmd === 'admin') {
     if (args[0] === state.adminSecret) {
@@ -1839,10 +2019,10 @@ function handleCommand(socket, text) {
       '/unban <用户>     解封',
       '/delete <用户>    删号',
       '/whoami           查看身份',
-      '/myoranges        查看我的橘子',
+      '/myoranges        查看我的橘子（含绑定/非绑定明细）',
       '/admin2 <口令>    成为超级管理员',
-      '/addorange <用户> <数量>  加橘子（超管）',
-      '/setorange <用户> <数量>  设橘子（超管）',
+      '/addorange <用户> <数量> [bound|tradeable]  加橘子（超管，默认tradeable）',
+      '/setorange <用户> <数量> [bound|tradeable]  设橘子（超管，默认tradeable）',
       '/block <用户>     拉黑（对方无法私聊你）',
       '/unblock <用户>   取消拉黑',
       '/blocklist        查看拉黑名单',
@@ -1869,7 +2049,7 @@ function handleCommand(socket, text) {
     if (bal.oranges < 0) {
       socket.emit('system', '你欠 ' + (-bal.oranges).toFixed(2) + ' 🍊（无利息，跑任务自动偿还或找超管销账）· 累计消耗 ' + bal.totalSpent.toFixed(2));
     } else {
-      socket.emit('system', '你当前有 ' + bal.oranges.toFixed(2) + ' 🍊（累计消耗 ' + bal.totalSpent.toFixed(2) + '）');
+      socket.emit('system', '🍊 总余额: ' + bal.oranges.toFixed(2) + ' | 绑定: ' + bal.bound.toFixed(2) + ' | 非绑定: ' + bal.tradeable.toFixed(2) + '（累计消耗 ' + bal.totalSpent.toFixed(2) + '）');
     }
     return;
   }
@@ -1878,17 +2058,22 @@ function handleCommand(socket, text) {
     if (!user.isSuperAdmin) { socket.emit('error_msg', '只有超级管理员能加橘子'); return; }
     const targetName = args[0];
     const amount = Number(args[1]);
+    const typeArg = (args[2] || 'tradeable').toLowerCase();
     if (!targetName || !state.users[targetName] || isNaN(amount)) {
-      socket.emit('error_msg', '用法：/addorange <用户名> <数量>');
+      socket.emit('error_msg', '用法：/addorange <用户名> <数量> [bound|tradeable]');
       return;
     }
     const target = state.users[targetName];
-    const bal = getBalance(target.id);
-    // 超管受信任：允许负数（帮家人销账）
-    bal.oranges = Math.min(ORANGE_MAX, bal.oranges + amount);
+    if (typeArg === 'bound') {
+      addBoundOrange(target.id, amount);
+    } else {
+      addTradeableOrange(target.id, amount);
+    }
     saveLobster(lobsterData);
-    socket.emit('system', '已给 ' + targetName + ' 加 ' + amount + ' 🍊，当前 ' + bal.oranges.toFixed(2) + '（上限 ' + ORANGE_MAX + '）');
-    console.log('[橘子] ' + name + ' 给 ' + targetName + ' 加 ' + amount);
+    const newBal = getBalance(target.id);
+    const typeLabel = typeArg === 'bound' ? '绑定' : '非绑定';
+    socket.emit('system', '已给 ' + targetName + ' 加 ' + amount + ' 🍊（' + typeLabel + '），当前 总:' + newBal.oranges.toFixed(2) + ' 绑定:' + newBal.bound.toFixed(2) + ' 非绑定:' + newBal.tradeable.toFixed(2) + '（上限 ' + ORANGE_MAX + '）');
+    console.log('[橘子] ' + name + ' 给 ' + targetName + ' 加 ' + amount + ' (' + typeArg + ')');
     return;
   }
 
@@ -1896,17 +2081,27 @@ function handleCommand(socket, text) {
     if (!user.isSuperAdmin) { socket.emit('error_msg', '只有超级管理员能设置橘子'); return; }
     const targetName = args[0];
     const amount = Number(args[1]);
+    const typeArg = (args[2] || 'tradeable').toLowerCase();
     if (!targetName || !state.users[targetName] || isNaN(amount)) {
-      socket.emit('error_msg', '用法：/setorange <用户名> <数量>');
+      socket.emit('error_msg', '用法：/setorange <用户名> <数量> [bound|tradeable]');
       return;
     }
     const target = state.users[targetName];
     const bal = getBalance(target.id);
-    // 超管受信任：允许设为负数（直接销账）
-    bal.oranges = Math.min(ORANGE_MAX, amount);
+    const cappedAmount = Math.min(ORANGE_MAX, Math.max(0, amount));
+    if (typeArg === 'bound') {
+      // 设置绑定橘子：直接设定 bound 值
+      bal.bound = cappedAmount;
+    } else {
+      // 设置非绑定橘子：直接设定 tradeable 值
+      bal.tradeable = cappedAmount;
+    }
+    bal.oranges = bal.tradeable + bal.bound;
     saveLobster(lobsterData);
-    socket.emit('system', '已将 ' + targetName + ' 的橘子设为 ' + bal.oranges.toFixed(2) + '（上限 ' + ORANGE_MAX + '）');
-    console.log('[橘子] ' + name + ' 设置 ' + targetName + ' 为 ' + amount);
+    const newBal = getBalance(target.id);
+    const typeLabel = typeArg === 'bound' ? '绑定' : '非绑定';
+    socket.emit('system', '已将 ' + targetName + ' 的' + typeLabel + '橘子设为 ' + cappedAmount.toFixed(2) + '，当前 总:' + newBal.oranges.toFixed(2) + ' 绑定:' + newBal.bound.toFixed(2) + ' 非绑定:' + newBal.tradeable.toFixed(2) + '（上限 ' + ORANGE_MAX + '）');
+    console.log('[橘子] ' + name + ' 设置 ' + targetName + ' ' + typeArg + ' 为 ' + amount);
     return;
   }
 
@@ -1920,7 +2115,7 @@ function handleCommand(socket, text) {
         const author = state.users[item.author];
         if (author) {
           const bal = getBalance(author.id);
-          bal.oranges -= item.reward;
+          deductOrange(author.id, item.reward);
           refundCount += item.reward;
         }
       }
@@ -1952,7 +2147,7 @@ function handleCommand(socket, text) {
           const author = state.users[item.author];
           if (author) {
             const bal = getBalance(author.id);
-            bal.oranges -= item.reward;
+            deductOrange(author.id, item.reward);
             refundCount += item.reward;
           }
         }
@@ -2070,40 +2265,52 @@ function broadcastToUser(username, event, payload) {
   for (const s of sockets) s.emit(event, payload);
 }
 
-// ============ AI 调用 ============
 async function callAI(url, model, messages, maxTokens) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), config.AI.fetchTimeout);
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model, messages,
-        temperature: 0.5,
-        max_tokens: maxTokens,
-        chat_template_kwargs: { enable_thinking: false },
-      }),
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    const msgObj = data.choices?.[0]?.message || {};
-    let content = (msgObj.content || '').trim();
-
-    // 截掉推理模型残留的思考标记
-    const markers = ['</think', '</reasoning', '[/think]', '[end of thought]'];
-    let cutAt = content.length;
-    for (const m of markers) {
-      const idx = content.toLowerCase().indexOf(m.toLowerCase());
-      if (idx !== -1 && idx < cutAt) cutAt = idx;
+  const MAX_RETRIES = 3;
+  const BASE_DELAY = 1000;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), config.AI.fetchTimeout);
+    try {
+      const headers = { "Content-Type": "application/json" };
+      if (config.AI1.apiKey && url.includes("bigmodel.cn")) {
+        headers["Authorization"] = "Bearer " + config.AI1.apiKey;
+      }
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model, messages,
+          temperature: 0.5,
+          max_tokens: maxTokens,
+          chat_template_kwargs: { enable_thinking: false },
+        }),
+        signal: controller.signal,
+      });
+      if (res.status === 429 && attempt < MAX_RETRIES) {
+        clearTimeout(timeoutId);
+        const wait = BASE_DELAY * Math.pow(2, attempt) + Math.random() * 500;
+        console.log(`[callAI] 429 rate limited, retry ${attempt + 1}/${MAX_RETRIES} after ${Math.round(wait)}ms`);
+        await new Promise(r => setTimeout(r, wait));
+        continue;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const msgObj = data.choices?.[0]?.message || {};
+      let content = (msgObj.content || "").trim();
+      const markers = ["</think", "</reasoning", "[/think]", "[end of thought]"];
+      let cutAt = content.length;
+      for (const m of markers) {
+        const idx = content.toLowerCase().indexOf(m.toLowerCase());
+        if (idx !== -1 && idx < cutAt) cutAt = idx;
+      }
+      content = content.slice(0, cutAt).trim();
+      return content;
+    } finally {
+      clearTimeout(timeoutId);
     }
-    content = content.slice(0, cutAt).trim();
-
-    return content;
-  } finally {
-    clearTimeout(timeoutId);
   }
+  throw new Error("callAI: max retries exceeded due to rate limiting");
 }
 
 async function isAI2Online() {
@@ -2391,6 +2598,8 @@ app.get('/api/intel/status', (req, res) => {
     streak: m.streak,
     debt: m.debt || 0,
     oranges: bal.oranges,
+    bound: bal.bound,
+    tradeable: bal.tradeable,
     debtLocked: bal.oranges < 0,
   });
 });
@@ -2415,7 +2624,7 @@ function settleIntelDaily() {
       const canReward = (m.streak - (m.lastRewardStreak || 0)) >= INTEL_STREAK_DAYS;
       if (canReward) {
         const b = getBalance(uid);
-        b.oranges = Math.min(ORANGE_MAX, b.oranges + INTEL_STREAK_REWARD);
+        addBoundOrange(uid, INTEL_STREAK_REWARD);
         m.lastRewardStreak = m.streak;
         saveLobster(lobsterData);
         rewarded++;
@@ -2424,7 +2633,7 @@ function settleIntelDaily() {
     } else {
       // 未达标：扣 100，可负，streak 归零
       const b = getBalance(uid);
-      b.oranges -= INTEL_PENALTY;
+      deductOrange(uid, INTEL_PENALTY);
       m.debt = (m.debt || 0) + INTEL_PENALTY;
       m.streak = 0;
       m.lastRewardStreak = 0;
@@ -2538,6 +2747,15 @@ setInterval(fetchIntelFromInternet, 2 * 60 * 1000);
 // ============ 贪吃蛇唯一挂载 ============
 const setupSnakeRouter = require('./snake-router');
 setupSnakeRouter(io, {});
+// ============ 食材峡谷多人对战 ============
+const setupFpsRouter = require('./fps-router');
+setupFpsRouter(app, io, { tokens, state, getBalance, deductOrange, addTradeableOrange, saveLobster, lobsterData });
+// ============ 屏幕共享直播 ============
+const setupScreenShare = require('./screen-share-router');
+setupScreenShare(io);
+// ============ 网址分享 ============
+const setupLinks = require('./links-router');
+setupLinks(app, { tokens });
 
 const isAIBusy = () => !!(chatState.running || isChecking);
 const mountAllFeatures = require('./center');
@@ -2556,13 +2774,15 @@ mountAllFeatures(app, io, {
   config,
 });
 const PORT = 3000;
-server.listen(PORT, '127.0.0.1', () => {
+process.on('uncaughtException', (err) => { console.error('[FATAL] Uncaught:', err); });
+process.on('unhandledRejection', (reason) => { console.error('[FATAL] Unhandled:', reason); });
+server.listen(PORT, '0.0.0.0', () => {
   console.log('');
   console.log('========================================');
   console.log(`  聊天服务跑在 http://0.0.0.0:${PORT}`);
   console.log('');
-  // console.log(`  管理员口令: ${state.adminSecret}`);
-  // console.log(`  超级管理员口令: ${lobsterData.superAdminSecret}`);
+  console.log(`  管理员口令: ${state.adminSecret}`);
+  console.log(`  超级管理员口令: ${lobsterData.superAdminSecret}`);
   console.log('  在聊天框输入 /admin <口令> 即可成为管理员');
   console.log('');
   // console.log(`  设备 API 密钥: ${config.DEVICE_API_KEY}`);

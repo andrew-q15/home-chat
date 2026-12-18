@@ -5,7 +5,19 @@ const fs = require("fs");
 module.exports = function setupTreasury(app, ctx) {
   const { tokens, state, getBalance, saveLobster, lobsterData, io } = ctx;
   const FILE = path.join(__dirname, "treasury.json");
-  function load() { try { return JSON.parse(fs.readFileSync(FILE, "utf8")); } catch { return { oranges: 0, items: {}, stocks: {}, stickers: [], loans: [], receivables: [], history: [] }; } }
+  function load() {
+    const defaults = { oranges: 0, items: {}, stocks: {}, stickers: [], loans: [], receivables: [], history: [] };
+    try {
+      const raw = JSON.parse(fs.readFileSync(FILE, "utf8"));
+      // 补全缺失字段，防止其他模块写残文件后导致加减操作基于残缺数据
+      for (const k of Object.keys(defaults)) {
+        if (raw[k] === undefined || raw[k] === null) raw[k] = defaults[k];
+      }
+      // 确保 oranges 是数字
+      if (typeof raw.oranges !== "number" || isNaN(raw.oranges)) raw.oranges = 0;
+      return raw;
+    } catch { return { ...defaults }; }
+  }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let treasury = load();
   if (!treasury.history) treasury.history = [];
@@ -18,27 +30,36 @@ module.exports = function setupTreasury(app, ctx) {
 
   // 通用支出：金库扣减，返回是否成功
   function spend(amount, reason, by) {
-    // 其他 router 会直接写 treasury.json，内存副本可能过期，先对齐磁盘
-    treasury.oranges = load().oranges;
     const a = Number(amount);
     if (isNaN(a) || a <= 0) return { ok: false, msg: "金额不合法" };
-    if (treasury.oranges < a) return { ok: false, msg: "金库余额不足（当前 " + treasury.oranges + " 🍊）" };
-    treasury.oranges -= a;
-    addHistory("spend", -a, reason, by);
-    return { ok: true, oranges: treasury.oranges };
+    // 每次操作前完整重新加载，防止内存副本与磁盘不一致
+    const fresh = load();
+    if (fresh.oranges < a) return { ok: false, msg: "金库余额不足（当前 " + fresh.oranges + " 🍊）" };
+    fresh.oranges -= a;
+    fresh.history.unshift({ time: Date.now(), type: "spend", amount: -a, reason: reason || "", by: by || "system" });
+    if (fresh.history.length > 200) fresh.history = fresh.history.slice(0, 200);
+    save(fresh);
+    // 同步内存副本
+    treasury = fresh;
+    return { ok: true, oranges: fresh.oranges };
   }
 
   // 通用收入：金库增加
   function income(amount, reason, by) {
-    treasury.oranges = load().oranges;
     const a = Number(amount);
     if (isNaN(a) || a <= 0) return { ok: false, msg: "金额不合法" };
-    treasury.oranges += a;
-    addHistory("income", a, reason, by);
-    return { ok: true, oranges: treasury.oranges };
+    // 每次操作前完整重新加载，防止内存副本与磁盘不一致
+    const fresh = load();
+    fresh.oranges += a;
+    fresh.history.unshift({ time: Date.now(), type: "income", amount: a, reason: reason || "", by: by || "system" });
+    if (fresh.history.length > 200) fresh.history = fresh.history.slice(0, 200);
+    save(fresh);
+    // 同步内存副本
+    treasury = fresh;
+    return { ok: true, oranges: fresh.oranges };
   }
 
-  ctx.treasury = { spend, income, getOranges: () => treasury.oranges, load: () => treasury, save: () => save(treasury) };
+  ctx.treasury = { spend, income, getOranges: () => load().oranges, load: () => JSON.parse(JSON.stringify(load())), save: () => save(load()) };
 
   app.get("/api/treasury", (req, res) => {
     treasury.oranges = load().oranges;

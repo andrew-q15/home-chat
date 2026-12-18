@@ -75,6 +75,8 @@
     <input id="f-title" placeholder="物品名称（最多 30 字）" maxlength="30">
     <textarea id="f-desc" placeholder="描述：成色、型号、见面地点……（最多 300 字）" maxlength="300"></textarea>
     <input id="f-price" type="number" min="0" placeholder="价格（🍊）">
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#b8e6d9;margin:6px 0"><input type="checkbox" id="f-accept-bound" checked> 接受绑定橘子支付</label>
+
     <input id="f-image" type="file" accept="image/*" style="display:none">
     <div style="display:flex;gap:8px;margin-bottom:10px">
       <button class="ghost" id="img-btn">📷 加张照片（可选）</button>
@@ -184,6 +186,8 @@
         '<div class="d">' + esc(it.desc || '') + '</div>' +
         '<div class="p">🍊 ' + it.price + '</div>' +
         '<div class="s">卖家：' + esc(it.sellerName) + '</div>' +
+        '<div style="font-size:11px;color:' + (it.acceptBound !== false ? '#7ecfb0' : '#f0a050') + ';margin-bottom:4px">' + (it.acceptBound !== false ? '💰 接受混合支付' : '🔒 仅非绑定橘子') + '</div>' +
+
         '<div class="buy">' + action + '</div></div>';
       listEl.appendChild(div);
     });
@@ -198,7 +202,7 @@
   async function buy(id) {
     var it = items.find(function(x) { return x.id === id; });
     if (!it) return;
-    if (!confirm('确定用 ' + it.price + ' 🍊 购买「' + it.title + '」？\n付款后不可退，请线下当面交易。')) return;
+    
     try {
       var res = await fetch('/api/market/' + id + '/buy', {
         method: 'POST', headers: { 'Authorization': token },
@@ -210,7 +214,7 @@
         return;
       }
       setStatus('🎉 购买成功！已和卖家 ' + data.sellerName + ' 建立私聊');
-      document.getElementById('bal').textContent = data.oranges;
+      document.getElementById('bal').innerHTML = data.oranges + ' <span style="font-size:11px;color:#b8e6d9">(非绑' + (data.tradeable||0) + '/绑' + (data.bound||0) + ')</span>';
       // 提示去聊天室看私聊
       setTimeout(function() {
         if (confirm('已建立与卖家的私聊，现在回聊天室查看吗？')) location.href = '/';
@@ -258,7 +262,7 @@
       var res = await fetch('/api/market', {
         method: 'POST',
         headers: { 'Authorization': token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: title, desc: desc, price: price, image: pickedImage }),
+        body: JSON.stringify({ title: title, desc: desc, price: price, image: pickedImage, acceptBound: document.getElementById('f-accept-bound').checked }),
       });
       var data = await res.json();
       if (!data.ok) { setStatus(data.msg || '上架失败'); return; }

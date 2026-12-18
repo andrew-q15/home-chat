@@ -66,7 +66,7 @@ module.exports = function setupProfile(app, ctx) {
       profile: {
         username, displayName: target.displayName || username,
         avatar: target.avatar || null, title: target.title || null,
-        oranges: bal.oranges, totalSpent: bal.totalSpent || 0,
+        oranges: bal.oranges, tradeable: bal.tradeable, bound: bal.bound, totalSpent: bal.totalSpent || 0,
         tier, checkInStreak: target.checkInStreak || 0,
         lobsterTaskCount: target.lobsterTaskCount || 0,
         uploadCount: target.uploadCount || 0, stats,
@@ -106,7 +106,7 @@ module.exports = function setupProfile(app, ctx) {
         displayName: target.displayName || targetName,
         avatar: target.avatar || null,
         title: target.title || null,
-        oranges: bal.oranges,
+        oranges: bal.oranges, tradeable: bal.tradeable, bound: bal.bound,
         totalSpent: bal.totalSpent || 0,
         tier: tier,
         checkInStreak: target.checkInStreak || 0,

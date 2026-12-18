@@ -85,13 +85,15 @@ async function doOp(kind) {
   const amount = Number(document.getElementById("amt").value);
   const reason = document.getElementById("reason").value.trim();
   if (!amount || amount < 1) return toast("金额不合法");
-  const r = await fetch("/api/treasury/" + kind, {
-    method: "POST", headers: { Authorization: token, "Content-Type": "application/json" },
-    body: JSON.stringify({ amount, reason })
-  });
-  const d = await r.json();
-  if (d.ok) { toast((kind === "deposit" ? "充值" : "提取") + "成功，余额 " + d.oranges + " 🍊"); document.getElementById("amt").value = ""; document.getElementById("reason").value = ""; load(); }
-  else toast(d.msg || "操作失败");
+  try {
+    const r = await fetch("/api/treasury/" + kind, {
+      method: "POST", headers: { Authorization: token, "Content-Type": "application/json" },
+      body: JSON.stringify({ amount, reason })
+    });
+    const d = await r.json();
+    if (d.ok) { toast((kind === "deposit" ? "充值" : "提取") + "成功，余额 " + d.oranges + " 🍊"); document.getElementById("amt").value = ""; document.getElementById("reason").value = ""; load(); }
+    else toast(d.msg || "操作失败");
+  } catch (e) { toast("请求失败: " + (e.message || e)); }
 }
 
 document.getElementById("btn-deposit").onclick = () => doOp("deposit");

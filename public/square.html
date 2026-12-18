@@ -197,7 +197,7 @@ window.__submitPost = function() {
   const title = document.getElementById('post-title').value.trim();
   const content = document.getElementById('post-content').value.trim();
   if (!title || !content) return alert('标题和正文不能为空');
-  if (uploadedImages.length === 0) return alert('请至少上传一张图片');
+  // 图片可选，不再强制
 
   fetch('/api/posts', {
     method: 'POST', headers: { 'Authorization': myToken, 'Content-Type': 'application/json' },

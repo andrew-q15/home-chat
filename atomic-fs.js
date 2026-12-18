@@ -1,8 +1,7 @@
 // JSON 原子写：tmp 文件 + renameSync，全程同步，保持原 writeFileSync 语义。
-// Node 单线程 + 同步 IO，一次写入不会被另一个请求打断，不需要 Promise / 互斥队列。
+// 对 bind mount 文件（rename 会 EBUSY）自动降级为直接写入。
 const fs = require('fs');
 const orig = fs.writeFileSync;
-
 if (fs.__orangeAtomic !== true) {
   fs.__orangeAtomic = true;
   fs.writeFileSync = function (file, data, opts) {
@@ -14,9 +13,12 @@ if (fs.__orangeAtomic !== true) {
       fs.renameSync(tmp, p);
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch (_) {}
+      // bind mount 文件 rename 会 EBUSY，降级为直接写入
+      if (e.code === 'EBUSY' || e.code === 'EXDEV') {
+        try { return orig.call(fs, p, data, opts); } catch (e2) { throw e2; }
+      }
       throw e;
     }
   };
 }
-
 module.exports = { enabled: true };

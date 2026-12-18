@@ -3,242 +3,423 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>🎯 食材峡谷</title>
+<title>🔫 食材峡谷 - 多人对战</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; }
+  * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; user-select: none; }
   body { background: #000; color: #fff; font-family: sans-serif; overflow: hidden; height: 100vh; }
   canvas { display: block; width: 100%; height: 100%; }
-  
-  #ui {
-    position: fixed; inset: 0; pointer-events: none;
-    display: flex; flex-direction: column; justify-content: space-between; padding: 20px;
-  }
-  .top { display: flex; justify-content: space-between; font-size: 18px; font-weight: bold; text-shadow: 1px 1px 2px #000; }
-  .crosshair { position: absolute; top: 50%; left: 50%; width: 10px; height: 10px; border: 1px solid #fff; transform: translate(-50%, -50%); border-radius: 50%; opacity: 0.5; }
-  
-  #prompt {
-    position: absolute; bottom: 30%; left: 50%; transform: translateX(-50%);
-    background: rgba(0,0,0,0.7); padding: 10px 20px; border-radius: 8px;
-    border: 1px solid #fff; display: none; text-align: center;
-  }
-  #prompt button { padding: 8px 16px; margin-top: 10px; background: #f1c40f; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; }
-  
-  #loot-modal {
-    position: fixed; inset: 0; background: rgba(0,0,0,0.8); display: none;
-    align-items: center; justify-content: center; z-index: 100; pointer-events: auto;
-  }
-  .loot-box { background: #2c3e50; padding: 30px; border-radius: 12px; text-align: center; width: 80%; max-width: 300px; }
-  .loot-box h2 { color: #f1c40f; margin-bottom: 20px; }
-  .loot-item { font-size: 24px; margin-bottom: 10px; }
+  #ui { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 16px; }
+  .top-bar { display: flex; gap: 20px; font-size: 18px; font-weight: bold; text-shadow: 1px 1px 3px #000; }
+  .top-bar span { background: rgba(0,0,0,0.5); padding: 4px 12px; border-radius: 6px; }
+  .crosshair { position: absolute; top: 50%; left: 50%; width: 12px; height: 12px; border: 2px solid rgba(255,255,255,0.7); transform: translate(-50%,-50%); border-radius: 50%; }
+  .crosshair::after { content:''; position:absolute; top:50%; left:50%; width:2px; height:2px; background:#fff; transform:translate(-50%,-50%); border-radius:50%; }
+  #death-overlay { position:fixed; inset:0; background:rgba(180,0,0,0.6); display:none; align-items:center; justify-content:center; z-index:50; pointer-events:none; }
+  #death-overlay h1 { font-size:48px; text-shadow:2px 2px 8px #000; animation: pulse 1s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+  #hit-flash { position:fixed; inset:0; background:rgba(255,0,0,0.3); display:none; pointer-events:none; z-index:40; }
+  #loot-toast { position:fixed; top:80px; left:50%; transform:translateX(-50%); background:rgba(46,204,113,0.9); padding:12px 24px; border-radius:8px; font-weight:bold; display:none; z-index:60; text-align:center; }
+  #ammo-shop { position:fixed; bottom:20px; right:20px; display:flex; gap:10px; pointer-events:auto; z-index:30; }
+  #ammo-shop button { padding:10px 16px; border:none; border-radius:8px; font-weight:bold; cursor:pointer; font-size:14px; color:#fff; transition:transform 0.1s; }
+  #ammo-shop button:active { transform:scale(0.95); }
+  .btn-small { background:#e67e22; }
+  .btn-medium { background:#d35400; }
+  #no-ammo-warn { position:fixed; bottom:80px; left:50%; transform:translateX(-50%); background:rgba(231,76,60,0.9); padding:8px 20px; border-radius:6px; font-weight:bold; display:none; z-index:30; }
+  #connecting { position:fixed; inset:0; background:#000; display:flex; align-items:center; justify-content:center; z-index:100; font-size:24px; }
 </style>
-  <script src="/esc.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/esc.js"></script>
 </head>
 <body>
+<div id="connecting">🔗 连接服务器...</div>
 <canvas id="gameCanvas"></canvas>
-
 <div id="ui">
-  <div class="top">
-    <span>🔫 探索中...</span>
-    <span id="balance">余额: -- 🍊</span>
+  <div class="top-bar">
+    <span id="hp-display">❤️ --</span>
+    <span id="ammo-display">🔫 --</span>
+    <span id="balance-display">🍊 --</span>
   </div>
   <div class="crosshair"></div>
-  <div id="prompt">
-    <div>发现物资箱！</div>
-    <button id="search-btn">搜索 (点击此处)</button>
-  </div>
 </div>
-
-<div id="loot-modal">
-  <div class="loot-box">
-    <h2>🎉 搜刮成功</h2>
-    <div id="loot-content"></div>
-    <button id="close-loot" style="margin-top:20px;padding:10px 20px;background:#2ecc71;border:none;border-radius:6px;color:#fff;font-weight:bold;">收下并继续</button>
-  </div>
+<div id="hit-flash"></div>
+<div id="death-overlay"><h1>💀 已阵亡<br><small style="font-size:20px">等待重生...</small></h1></div>
+<div id="loot-toast"></div>
+<div id="no-ammo-warn">⚠️ 弹匣空了！请购买子弹</div>
+<div id="ammo-shop">
+  <button class="btn-small" onclick="buyAmmo('small')">1发 (5🍊)</button>
+  <button class="btn-medium" onclick="buyAmmo('medium')">2发 (10🍊)</button>
 </div>
 
 <script>
-  const token = localStorage.getItem('token');
-  if (!token) location.href = '/';
+const token = localStorage.getItem('token');
+if (!token) location.href = '/';
 
-  const canvas = document.getElementById('gameCanvas');
-  const ctx = canvas.getContext('2d');
-  let W, H;
-  function resize() { W = canvas.width = window.innerWidth; H = canvas.height = window.innerHeight; }
-  window.addEventListener('resize', resize); resize();
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize() { W = canvas.width = window.innerWidth; H = canvas.height = window.innerHeight; }
+window.addEventListener('resize', resize); resize();
 
-  // 极简伪3D射线投射引擎
-  let player = { x: 1.5, y: 1.5, angle: 0 };  // 出生在左上角空地（(5,5) 是墙）
+// ===== 游戏状态 =====
+let myId = null;
+let myHp = 10;
+let myAmmo = 6;
+let myBalance = 0;
+let alive = true;
+let map = [];
+const FOV = Math.PI / 3;
+const NUM_RAYS = 320;
+let players = {};
+let bullets = {};
 
-  // ===== 键盘移动 =====
-  var keys = {};
-  window.addEventListener('keydown', function(e){
-    keys[e.code] = true;
-    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
-  });
-  window.addEventListener('keyup', function(e){
-    keys[e.code] = false;
-  });
+// ===== 本地玩家 =====
+let player = { x: 1.5, y: 1.5, angle: 0 };
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.code] = false; });
 
-  function isWall(x, y) {
-    var gx = Math.floor(x), gy = Math.floor(y);
-    if (!map[gy] || map[gy][gx] === undefined) return true;
-    return map[gy][gx] === 1;
+// ===== 鼠标/触摸视角 =====
+let isDragging = false, lastMouseX = 0;
+canvas.addEventListener('mousedown', e => { if(e.button===0 && alive) shoot(); isDragging=true; lastMouseX=e.clientX; });
+window.addEventListener('mouseup', () => isDragging=false);
+window.addEventListener('mousemove', e => { if(!isDragging) return; player.angle += (e.clientX - lastMouseX)*0.004; lastMouseX=e.clientX; });
+canvas.addEventListener('touchstart', e => { if(alive) shoot(); isDragging=true; lastMouseX=e.touches[0].clientX; });
+window.addEventListener('touchend', () => isDragging=false);
+window.addEventListener('touchmove', e => { if(!isDragging) return; player.angle += (e.touches[0].clientX - lastMouseX)*0.004; lastMouseX=e.touches[0].clientX; });
+
+// ===== Socket.IO =====
+const socket = io({ auth: { token } });
+socket.on('connect', () => { socket.emit('fps_join'); });
+socket.on('disconnect', () => { document.getElementById('connecting').style.display='flex'; });
+
+socket.on('fps_init', data => {
+  myId = data.myId;
+  player.x = data.x; player.y = data.y;
+  myHp = data.hp; myAmmo = data.ammo;
+  map = data.map;
+  document.getElementById('connecting').style.display = 'none';
+  updateUI();
+  fetchBalance();
+});
+
+socket.on('fps_players', list => {
+  players = list;
+  if (list[myId]) {
+    myHp = list[myId].hp;
+    myAmmo = list[myId].ammo;
+    alive = list[myId].alive;
+    updateUI();
   }
+});
 
-  function updatePlayer() {
-    var speed = 0.08;
-    var turn = 0.04;
-    var dx = 0, dy = 0;
-    // 前后（W/S 或 ↑/↓）
-    if (keys['KeyW'] || keys['ArrowUp'])    { dx += Math.cos(player.angle) * speed; dy += Math.sin(player.angle) * speed; }
-    if (keys['KeyS'] || keys['ArrowDown'])  { dx -= Math.cos(player.angle) * speed; dy -= Math.sin(player.angle) * speed; }
-    // 左右平移（A/D）
-    if (keys['KeyA']) { dx += Math.cos(player.angle - Math.PI/2) * speed; dy += Math.sin(player.angle - Math.PI/2) * speed; }
-    if (keys['KeyD']) { dx += Math.cos(player.angle + Math.PI/2) * speed; dy += Math.sin(player.angle + Math.PI/2) * speed; }
-    // 左右转（←/→）
-    if (keys['ArrowLeft'])  player.angle -= turn;
-    if (keys['ArrowRight']) player.angle += turn;
-    // 碰撞检测：分轴移动，可以贴墙滑
-    if (dx !== 0 && !isWall(player.x + dx, player.y)) player.x += dx;
-    if (dy !== 0 && !isWall(player.x, player.y + dy)) player.y += dy;
+socket.on('fps_player_update', data => {
+  if (players[data.id]) {
+    players[data.id].x = data.x;
+    players[data.id].y = data.y;
+    players[data.id].angle = data.angle;
   }
-  const map = [
-    [1,1,1,1,1,1,1,1,1,1],
-    [1,0,0,0,1,0,0,0,0,1],
-    [1,0,1,0,1,0,1,1,0,1],
-    [1,0,1,0,0,0,1,0,0,1],
-    [1,0,0,0,1,0,0,0,1,1],
-    [1,1,1,0,1,1,1,0,0,1],
-    [1,0,0,0,0,0,1,0,1,1],
-    [1,0,1,1,1,0,0,0,0,1],
-    [1,0,0,0,1,1,1,1,0,1],
-    [1,1,1,1,1,1,1,1,1,1]
-  ];
-  
-  // 随机生成一个物资点
-  function randomEmptyCell() {
-    for (var i = 0; i < 200; i++) {
-      var x = Math.floor(Math.random() * 8) + 1;
-      var y = Math.floor(Math.random() * 8) + 1;
-      if (!isWall(x, y) && !(x === Math.floor(player.x) && y === Math.floor(player.y))) {
-        return { x: x, y: y };
-      }
-    }
-    return { x: 1, y: 1 };  // 兜底
+});
+
+socket.on('fps_bullet_spawn', data => {
+  bullets[data.id] = { x:data.x, y:data.y, vx:data.vx, vy:data.vy, owner:data.owner };
+});
+
+socket.on('fps_bullet_remove', data => {
+  delete bullets[data.id];
+});
+
+socket.on('fps_ammo_update', data => {
+  myAmmo = data.ammo;
+  updateUI();
+});
+
+socket.on('fps_no_ammo', () => {
+  const warn = document.getElementById('no-ammo-warn');
+  warn.style.display = 'block';
+  setTimeout(() => warn.style.display='none', 2000);
+});
+
+socket.on('fps_hit', data => {
+  myHp = data.hp;
+  updateUI();
+  const flash = document.getElementById('hit-flash');
+  flash.style.display = 'block';
+  setTimeout(() => flash.style.display='none', 150);
+});
+
+socket.on('fps_kill', data => {
+  if (data.victim === myId) {
+    alive = false;
+    document.getElementById('death-overlay').style.display = 'flex';
   }
+});
 
-  let lootTarget = randomEmptyCell(); lootTarget.found = false;
+socket.on('fps_respawn', data => {
+  player.x = data.x; player.y = data.y;
+  alive = true;
+  document.getElementById('death-overlay').style.display = 'none';
+  updateUI();
+});
 
-  const FOV = Math.PI / 3;
-  const NUM_RAYS = 120; // 分辨率越低越流畅，网页端够了
+socket.on('fps_loot', data => {
+  const toast = document.getElementById('loot-toast');
+  let msg = '🎯 击杀掠夺: ';
+  if (data.oranges > 0) msg += `${data.oranges}🍊 `;
+  if (data.ammo > 0) msg += `${data.ammo}发子弹`;
+  toast.textContent = msg;
+  toast.style.display = 'block';
+  setTimeout(() => toast.style.display='none', 3000);
+});
 
-  function draw() {
-    updatePlayer();
-    ctx.fillStyle = '#111'; ctx.fillRect(0, 0, W, H);
-    
-    // 天花板和地板
-    ctx.fillStyle = '#222'; ctx.fillRect(0, 0, W, H/2);
-    ctx.fillStyle = '#333'; ctx.fillRect(0, H/2, W, H/2);
+// ===== 余额获取 =====
+function fetchBalance() {
+  fetch('/api/lobster/balance', { headers: { Authorization: token } })
+    .then(r => r.json())
+    .then(d => { if(d.ok) { myBalance = d.balance?.oranges ?? d.oranges ?? 0; updateUI(); } })
+    .catch(() => {});
+}
 
-    const colWidth = W / NUM_RAYS;
-    const rayAngleStep = FOV / NUM_RAYS;
-
-    let targetOnScreen = false;
-
-    for (let i = 0; i < NUM_RAYS; i++) {
-      let rayAngle = player.angle - FOV / 2 + i * rayAngleStep;
-      
-      // DDA 算法投射
-      let distance = 0;
-      let hitWall = false;
-      let rayX = player.x, rayY = player.y;
-      let stepX = Math.cos(rayAngle) * 0.05;
-      let stepY = Math.sin(rayAngle) * 0.05;
-
-      while (!hitWall && distance < 20) {
-        rayX += stepX; rayY += stepY; distance += 0.05;
-        if (map[Math.floor(rayY)] && map[Math.floor(rayY)][Math.floor(rayX)] === 1) hitWall = true;
-      }
-
-      // 画墙
-      let wallHeight = H / (distance * Math.cos(rayAngle - player.angle));
-      let offset = H / 2 - wallHeight / 2;
-      let brightness = Math.max(50, 255 - distance * 20);
-      ctx.fillStyle = `rgb(${brightness},${brightness},${brightness})`;
-      ctx.fillRect(i * colWidth, offset, colWidth + 1, wallHeight);
-
-      // 检查这个射线是否打中了物资箱
-      let distToTarget = Math.sqrt(Math.pow(rayX - lootTarget.x, 2) + Math.pow(rayY - lootTarget.y, 2));
-      if (!lootTarget.found && Math.abs(distance - Math.sqrt(Math.pow(lootTarget.x - player.x, 2) + Math.pow(lootTarget.y - player.y, 2))) < 0.5) {
-         // 粗略判定视线是否经过目标附近
-         let angleToTarget = Math.atan2(lootTarget.y - player.y, lootTarget.x - player.x);
-         let diff = Math.abs(angleToTarget - rayAngle);
-         if (diff < 0.1) targetOnScreen = true;
-      }
-    }
-
-    // 如果视线正对物资箱，画个方块在上面
-    if (targetOnScreen && !lootTarget.found) {
-       ctx.fillStyle = '#f1c40f';
-       ctx.fillRect(W/2 - 20, H/2 - 20, 40, 40);
-       document.getElementById('prompt').style.display = 'block';
+// ===== 购买子弹 =====
+window.buyAmmo = function(pack) {
+  if (!alive) return;
+  fetch('/api/fps/buy-ammo', {
+    method: 'POST',
+    headers: { Authorization: token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pack })
+  }).then(r => r.json()).then(d => {
+    if (d.ok) {
+      myBalance = d.balance;
+      updateUI();
     } else {
-       document.getElementById('prompt').style.display = 'none';
+      alert(d.msg || '购买失败');
     }
+  }).catch(() => alert('网络错误'));
+};
 
-    requestAnimationFrame(draw);
+// ===== 射击 =====
+function shoot() {
+  if (!alive || !myId) return;
+  socket.emit('fps_shoot');
+}
+
+// ===== UI更新 =====
+function updateUI() {
+  document.getElementById('hp-display').textContent = `❤️ ${myHp}/10`;
+  document.getElementById('ammo-display').textContent = `🔫 ${myAmmo}`;
+  document.getElementById('balance-display').textContent = `🍊 ${myBalance}`;
+  document.getElementById('hp-display').style.color = myHp <= 3 ? '#e74c3c' : '#2ecc71';
+}
+
+// ===== 移动 & 同步 =====
+function updatePlayer() {
+  if (!alive) return;
+  const speed = 0.08;
+  const turn = 0.04;
+  let dx = 0, dy = 0;
+  if (keys['KeyW'] || keys['ArrowUp'])   { dx += Math.cos(player.angle)*speed; dy += Math.sin(player.angle)*speed; }
+  if (keys['KeyS'] || keys['ArrowDown']) { dx -= Math.cos(player.angle)*speed; dy -= Math.sin(player.angle)*speed; }
+  if (keys['KeyA']) { dx += Math.cos(player.angle-Math.PI/2)*speed; dy += Math.sin(player.angle-Math.PI/2)*speed; }
+  if (keys['KeyD']) { dx += Math.cos(player.angle+Math.PI/2)*speed; dy += Math.sin(player.angle+Math.PI/2)*speed; }
+  if (keys['ArrowLeft'])  player.angle -= turn;
+  if (keys['ArrowRight']) player.angle += turn;
+
+  // 本地碰撞预测（服务端权威）
+  function isWallLocal(x,y) {
+    const gx=Math.floor(x), gy=Math.floor(y);
+    if(!map[gy]||map[gy][gx]===undefined) return true;
+    return map[gy][gx]===1;
+  }
+  if (dx!==0 && !isWallLocal(player.x+dx, player.y)) player.x += dx;
+  if (dy!==0 && !isWallLocal(player.x, player.y+dy)) player.y += dy;
+
+  socket.emit('fps_move', { x:player.x, y:player.y, angle:player.angle });
+}
+
+// ===== 渲染 =====
+// 预生成噪声纹理用于墙壁伪纹理
+const NOISE_SIZE = 64;
+const noiseCanvas = document.createElement('canvas');
+noiseCanvas.width = NOISE_SIZE; noiseCanvas.height = NOISE_SIZE;
+const nCtx = noiseCanvas.getContext('2d');
+const nImg = nCtx.createImageData(NOISE_SIZE, NOISE_SIZE);
+for (let i = 0; i < nImg.data.length; i += 4) {
+  const v = Math.random() * 40 + 100;
+  nImg.data[i] = v; nImg.data[i+1] = v + 8; nImg.data[i+2] = v + 15; nImg.data[i+3] = 255;
+}
+nCtx.putImageData(nImg, 0, 0);
+const wallPattern = ctx.createPattern(noiseCanvas, 'repeat');
+
+function draw() {
+  updatePlayer();
+  // 天花板渐变
+  const ceilGrad = ctx.createLinearGradient(0, 0, 0, H/2);
+  ceilGrad.addColorStop(0, '#0a0a1a');
+  ceilGrad.addColorStop(1, '#1a1a2e');
+  ctx.fillStyle = ceilGrad; ctx.fillRect(0, 0, W, H/2);
+  // 地板渐变
+  const floorGrad = ctx.createLinearGradient(0, H/2, 0, H);
+  floorGrad.addColorStop(0, '#2d2d44');
+  floorGrad.addColorStop(1, '#1a1a28');
+  ctx.fillStyle = floorGrad; ctx.fillRect(0, H/2, W, H/2);
+
+  if (!map.length) { requestAnimationFrame(draw); return; }
+  const colWidth = W / NUM_RAYS;
+  const rayStep = FOV / NUM_RAYS;
+  const zBuffer = new Float32Array(NUM_RAYS);
+  const fogMax = 18;
+
+  // 射线投射墙壁（带伪纹理 + 雾效）
+  for (let i = 0; i < NUM_RAYS; i++) {
+    const rayAngle = player.angle - FOV/2 + i*rayStep;
+    let dist = 0, hitWall = false;
+    let rx = player.x, ry = player.y;
+    const sx = Math.cos(rayAngle)*0.04, sy = Math.sin(rayAngle)*0.04;
+    while (!hitWall && dist < 20) {
+      rx += sx; ry += sy; dist += 0.04;
+      const gy = Math.floor(ry), gx = Math.floor(rx);
+      if (map[gy] && map[gy][gx] === 1) hitWall = true;
+    }
+    const corrDist = dist * Math.cos(rayAngle - player.angle);
+    zBuffer[i] = corrDist;
+    const wallH = H / corrDist;
+    const offset = H/2 - wallH/2;
+
+    // 雾效因子
+    const fog = Math.min(1, corrDist / fogMax);
+    const bright = Math.max(30, 220 - dist * 18);
+
+    // 伪纹理：用噪声图案叠加
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(i * colWidth, offset, colWidth + 1, wallH);
+    ctx.clip();
+    ctx.fillStyle = `rgb(${bright},${bright+10},${bright+20})`;
+    ctx.fillRect(i * colWidth, offset, colWidth + 1, wallH);
+    ctx.globalAlpha = 0.3;
+    ctx.fillStyle = wallPattern;
+    ctx.translate(i * colWidth, offset);
+    ctx.fillRect(0, 0, colWidth + 1, wallH);
+    ctx.restore();
+
+    // 雾效覆盖
+    if (fog > 0.05) {
+      ctx.fillStyle = `rgba(10,10,26,${fog * 0.7})`;
+      ctx.fillRect(i * colWidth, offset, colWidth + 1, wallH);
+    }
   }
 
-  // 滑动控制
-  let isDragging = false, lastX = 0;
-  canvas.addEventListener('mousedown', e => { isDragging = true; lastX = e.clientX; });
-  window.addEventListener('mouseup', () => isDragging = false);
-  window.addEventListener('mousemove', e => {
-    if (!isDragging) return;
-    player.angle += (e.clientX - lastX) * 0.005;
-    lastX = e.clientX;
-  });
+  // 绘制其他玩家（精灵投影，带身体细节）
+  const sprites = [];
+  for (const sid in players) {
+    if (sid === myId) continue;
+    const p = players[sid];
+    if (!p.alive) continue;
+    const dx = p.x - player.x;
+    const dy = p.y - player.y;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    const angleToSprite = Math.atan2(dy, dx);
+    let angleDiff = angleToSprite - player.angle;
+    while (angleDiff > Math.PI) angleDiff -= 2*Math.PI;
+    while (angleDiff < -Math.PI) angleDiff += 2*Math.PI;
+    if (Math.abs(angleDiff) < FOV/2 + 0.2) {
+      sprites.push({ dist, angleDiff, color: p.color, name: p.name, hp: p.hp });
+    }
+  }
+  sprites.sort((a,b) => b.dist - a.dist);
+  for (const s of sprites) {
+    const screenX = W/2 + (s.angleDiff / (FOV/2)) * (W/2);
+    const spriteH = H / s.dist;
+    const spriteW = spriteH * 0.6;
+    const top = H/2 - spriteH/2;
+    const centerCol = Math.floor(screenX / colWidth);
+    let visible = false;
+    for (let c = Math.max(0,centerCol-3); c <= Math.min(NUM_RAYS-1,centerCol+3); c++) {
+      if (s.dist < zBuffer[c]) { visible = true; break; }
+    }
+    if (!visible) continue;
 
-  canvas.addEventListener('touchstart', e => { isDragging = true; lastX = e.touches[0].clientX; });
-  window.addEventListener('touchend', () => isDragging = false);
-  window.addEventListener('touchmove', e => {
-    if (!isDragging) return;
-    player.angle += (e.touches[0].clientX - lastX) * 0.005;
-    lastX = e.touches[0].clientX;
-  });
+    const fog = Math.min(1, s.dist / fogMax);
+    const cx = screenX;
 
-  // 搜索逻辑
-  document.getElementById('search-btn').onclick = function() {
-    if (lootTarget.found) return;
-    lootTarget.found = true;
-    
-    // 假装请求后台
-    fetch('/api/food/loot', {
-      method: 'POST',
-      headers: { 'Authorization': token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cost: 100 })
-    }).then(r => r.json()).then(d => {
-      if (d.ok) {
-        document.getElementById('prompt').style.display = 'none';
-        let modal = document.getElementById('loot-modal');
-        let content = document.getElementById('loot-content');
-        modal.style.display = 'flex';
-        content.innerHTML = `<div class="loot-item">${d.emoji} ${d.name}</div><div>已存入食材库</div>`;
-      } else {
-        alert(d.msg);
-      }
-    });
-  };
+    // 头
+    const headR = spriteW * 0.22;
+    ctx.fillStyle = s.color;
+    ctx.beginPath(); ctx.arc(cx, top + headR, headR, 0, Math.PI*2); ctx.fill();
+    // 躯干
+    const torsoTop = top + headR * 2;
+    const torsoH = spriteH * 0.35;
+    const torsoW = spriteW * 0.5;
+    ctx.fillRect(cx - torsoW/2, torsoTop, torsoW, torsoH);
+    // 四肢
+    const limbW = spriteW * 0.12;
+    const legH = spriteH * 0.3;
+    const armH = spriteH * 0.25;
+    // 左腿
+    ctx.fillRect(cx - torsoW/2 - limbW, torsoTop + torsoH, limbW, legH);
+    // 右腿
+    ctx.fillRect(cx + torsoW/2, torsoTop + torsoH, limbW, legH);
+    // 左臂
+    ctx.fillRect(cx - torsoW/2 - limbW*1.5, torsoTop + 2, limbW, armH);
+    // 右臂
+    ctx.fillRect(cx + torsoW/2 + limbW*0.5, torsoTop + 2, limbW, armH);
 
-  document.getElementById('close-loot').onclick = function() {
-    document.getElementById('loot-modal').style.display = 'none';
-    // 重新生成位置继续摸
-    var cell = randomEmptyCell();
-    lootTarget = { x: cell.x, y: cell.y, found: false };
-    document.getElementById('balance').textContent = '余额: 已更新 🍊';
-  };
+    // 雾效覆盖精灵
+    if (fog > 0.05) {
+      ctx.fillStyle = `rgba(10,10,26,${fog * 0.6})`;
+      ctx.fillRect(cx - spriteW/2, top, spriteW, spriteH);
+    }
 
-  draw();
+    // 血条
+    const barW = spriteW * 1.2;
+    const barH = 6;
+    const barX = cx - barW/2;
+    const barY = top - 14;
+    ctx.fillStyle = '#333'; ctx.fillRect(barX, barY, barW, barH);
+    ctx.fillStyle = s.hp > 3 ? '#2ecc71' : '#e74c3c';
+    ctx.fillRect(barX, barY, barW * (s.hp/10), barH);
+    // 名字
+    ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(s.name, cx, barY - 4);
+  }
+
+  // 绘制子弹（发光 + 拖尾）
+  for (const bid in bullets) {
+    const b = bullets[bid];
+    const dx = b.x - player.x;
+    const dy = b.y - player.y;
+    const dist = Math.sqrt(dx*dx + dy*dy);
+    const ang = Math.atan2(dy, dx);
+    let diff = ang - player.angle;
+    while (diff > Math.PI) diff -= 2*Math.PI;
+    while (diff < -Math.PI) diff += 2*Math.PI;
+    if (Math.abs(diff) < FOV/2 && dist < 15) {
+      const sx = W/2 + (diff/(FOV/2))*(W/2);
+      const size = Math.max(3, 20/dist);
+      const sy = H/2;
+      const baseColor = b.owner === myId ? '#f1c40f' : '#e74c3c';
+      // 拖尾
+      const trailLen = Math.max(8, 40/dist);
+      const trailGrad = ctx.createLinearGradient(sx, sy, sx - trailLen * Math.cos(ang), sy);
+      trailGrad.addColorStop(0, baseColor);
+      trailGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.strokeStyle = trailGrad;
+      ctx.lineWidth = size * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx - trailLen * Math.cos(ang - player.angle), sy);
+      ctx.stroke();
+      // 发光核心
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = baseColor;
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(sx, sy, size * 0.5, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = baseColor;
+      ctx.beginPath(); ctx.arc(sx, sy, size, 0, Math.PI*2); ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  }
+  requestAnimationFrame(draw);
+}
+draw();
 </script>
 </body>
 </html>

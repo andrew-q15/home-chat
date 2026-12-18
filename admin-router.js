@@ -41,7 +41,7 @@ app.get('/api/admin/dashboard', (req, res) => {
     totalOranges += bal.oranges;
     userBalances.push({
       id: u.id, name: uname, displayName: u.displayName || uname,
-      oranges: bal.oranges, isSuperAdmin: !!u.isSuperAdmin, banned: !!u.banned
+      oranges: bal.oranges, tradeable: bal.tradeable, bound: bal.bound, isSuperAdmin: !!u.isSuperAdmin, banned: !!u.banned
     });
   }
 

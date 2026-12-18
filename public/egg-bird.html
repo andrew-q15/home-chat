@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>🐣 蛋鸟养成</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:linear-gradient(135deg,#fff8e1,#ffe0b2,#ffcc80);color:#4e342e;font-family:-apple-system,"PingFang SC",sans-serif;min-height:100vh;padding:20px;display:flex;flex-direction:column;align-items:center}
+.header{width:100%;max-width:520px;display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
+.header h1{color:#e65100;font-size:22px}
+.header a{color:#bf360c;text-decoration:none;font-size:14px}
+.card{max-width:520px;width:100%;background:rgba(255,255,255,.85);border:2px solid #ffb74d;border-radius:20px;padding:30px 24px;text-align:center;box-shadow:0 4px 24px rgba(255,152,0,.2);margin-bottom:16px}
+.bird-stage{font-size:80px;margin:10px 0;animation:hop 1.2s ease-in-out infinite}
+@keyframes hop{0%,100%{transform:translateY(0)}50%{transform:translateY(-18px)}}
+.bird-adult .bird-stage{animation:walk 2s ease-in-out infinite}
+@keyframes walk{0%,100%{transform:translateX(0)}25%{transform:translateX(-10px) rotate(-5deg)}75%{transform:translateX(10px) rotate(5deg)}}
+.info-row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px dashed #ffe0b2;font-size:15px}
+.info-row:last-child{border:none}
+.label{color:#8d6e63}.value{font-weight:700;color:#e65100}
+.btn{padding:12px 28px;border:none;border-radius:30px;font-size:16px;font-weight:700;cursor:pointer;margin:6px;transition:transform .1s}
+.btn:active{transform:scale(.96)}
+.btn-buy{background:linear-gradient(135deg,#ff9800,#f57c00);color:#fff}
+.btn-battle{background:linear-gradient(135deg,#ef5350,#c62828);color:#fff}
+.btn-feed{background:linear-gradient(135deg,#66bb6a,#2e7d32);color:#fff}
+.msg{margin-top:12px;padding:10px;border-radius:10px;font-size:14px;display:none}
+.msg-ok{background:#e8f5e9;color:#2e7d32;display:block}
+.msg-err{background:#ffebee;color:#c62828;display:block}
+.ranking{max-width:520px;width:100%;margin-top:10px}
+.ranking h3{color:#e65100;margin-bottom:10px;font-size:16px}
+.rank-item{display:flex;justify-content:space-between;padding:8px 12px;background:rgba(255,255,255,.7);border-radius:10px;margin-bottom:6px;font-size:14px}
+.rank-name{font-weight:700;color:#bf360c}
+.rank-age{color:#8d6e63}
+.battle-select{margin-top:12px}
+.battle-select select{padding:8px 12px;border-radius:10px;border:1px solid #ffb74d;font-size:14px;background:#fff}
+.lore{max-width:520px;width:100%;background:rgba(255,248,225,.9);border-radius:16px;padding:16px 20px;margin-bottom:16px;font-size:13px;line-height:1.8;color:#6d4c41}
+</style><script src="/esc.js"></script>
+</head><body>
+<div class="header"><h1>🐣 蛋鸟养成</h1><a href="/">← 返回</a></div>
+
+<div class="lore">
+  🥚 <b>蛋鸟传说</b>：远古时期一颗鸟蛋从高处摔碎，蛋黄顽强存活。一只小恐龙的血洒在蛋黄上，蛋鸟由此诞生！幼体是黄色小鸟，底下带着破碎蛋壳，一阵一阵跳着移动。长大后蛋壳碎裂露出双腿，爪子棕黄或黑色，嘴巴长达身长的一半！
+</div>
+
+<div class="card" id="mainCard">
+  <div id="noBird">
+    <div style="font-size:60px;margin-bottom:16px">🥚</div>
+    <p style="margin-bottom:16px;color:#8d6e63">你还没有蛋鸟，花 200🍊 领养一只吧！</p>
+    <button class="btn btn-buy" onclick="buyBird()">购买蛋鸟 (200🍊)</button>
+  </div>
+  <div id="hasBird" style="display:none">
+    <div class="bird-stage" id="birdIcon">🐣</div>
+    <div id="birdInfo"></div>
+    <div class="battle-select">
+      <select id="opponentSelect"><option value="">选择对战对手...</option></select>
+      <button class="btn btn-battle" onclick="doBattle()">⚔️ 对战</button>
+    </div>
+  </div>
+  <div class="msg" id="msgBox"></div>
+</div>
+
+<div class="ranking card" id="rankCard">
+  <h3>🏆 蛋鸟排行榜</h3>
+  <div id="rankList"><span style="color:#aaa">加载中...</span></div>
+</div>
+
+<script>
+const token=localStorage.getItem('token');
+if(!token)location.href='/';
+let myUser='';
+
+function showMsg(text,ok){
+  const b=document.getElementById('msgBox');
+  b.textContent=text;b.className='msg '+(ok?'msg-ok':'msg-err');
+  setTimeout(()=>{b.style.display='none'},4000);
+}
+
+async function loadMine(){
+  const r=await fetch('/api/egg-bird/mine',{headers:{Authorization:token}}).then(r=>r.json());
+  if(!r.ok)return;
+  // 获取当前用户名
+  try{const u=await fetch('/api/verify',{method:'POST',headers:{Authorization:token}}).then(r=>r.json());myUser=u.user||'';}catch{}
+  if(r.bird){
+    document.getElementById('noBird').style.display='none';
+    document.getElementById('hasBird').style.display='block';
+    const b=r.bird;
+    const icon=b.grown?'🐔':'🐣';
+    document.getElementById('birdIcon').textContent=icon;
+    document.getElementById('mainCard').className=b.grown?'card bird-adult':'card';
+    let html='';
+    html+='<div class="info-row"><span class="label">名字</span><span class="value">'+b.displayName+'</span></div>';
+    html+='<div class="info-row"><span class="label">阶段</span><span class="value">'+(b.grown?'成体（丹鸟）':'幼体')+'</span></div>';
+    html+='<div class="info-row"><span class="label">养殖天数</span><span class="value">'+b.ageDays+' 天</span></div>';
+    html+='<div class="info-row"><span class="label">已消耗橘子</span><span class="value">'+b.totalFed+' 🍊</span></div>';
+    if(b.debt>0)html+='<div class="info-row"><span class="label">欠费</span><span class="value" style="color:#c62828">'+b.debt+' 🍊 ⚠️</span></div>';
+    document.getElementById('birdInfo').innerHTML=html;
+    loadOpponents();
+  }else{
+    document.getElementById('noBird').style.display='block';
+    document.getElementById('hasBird').style.display='none';
+  }
+}
+
+async function loadOpponents(){
+  const r=await fetch('/api/egg-bird/ranking',{headers:{Authorization:token}}).then(r=>r.json());
+  if(!r.ok)return;
+  const sel=document.getElementById('opponentSelect');
+  sel.innerHTML='<option value="">选择对战对手...</option>';
+  (r.ranking||[]).forEach(u=>{
+    if(u.owner===myUser)return;
+    const opt=document.createElement('option');
+    opt.value=u.owner;opt.textContent=u.displayName+' ('+u.ageDays+'天)';
+    sel.appendChild(opt);
+  });
+}
+
+async function buyBird(){
+  const r=await fetch('/api/egg-bird/buy',{method:'POST',headers:{Authorization:token}}).then(r=>r.json());
+  showMsg(r.msg||'操作完成',r.ok);
+  if(r.ok)loadMine();
+}
+
+async function doBattle(){
+  const target=document.getElementById('opponentSelect').value;
+  if(!target)return showMsg('请先选择对手',false);
+  const r=await fetch('/api/egg-bird/battle',{method:'POST',headers:{Authorization:token},body:JSON.stringify({target})}).then(r=>r.json());
+  if(r.ok){
+    showMsg('🏆 '+r.winnerName+' 获胜！奖励 '+r.reward+'🍊',true);
+  }else{
+    showMsg(r.msg||'对战失败',false);
+  }
+}
+
+async function loadRanking(){
+  const r=await fetch('/api/egg-bird/ranking',{headers:{Authorization:token}}).then(r=>r.json());
+  if(!r.ok)return;
+  const list=r.ranking||[];
+  if(list.length===0){document.getElementById('rankList').innerHTML='<span style="color:#aaa">暂无蛋鸟</span>';return;}
+  let html='';
+  list.forEach((u,i)=>{
+    const medal=i===0?'🥇':i===1?'🥈':i===2?'🥉':'';
+    html+='<div class="rank-item"><span class="rank-name">'+medal+' '+u.displayName+'</span><span class="rank-age">'+u.ageDays+'天 | 消耗'+u.totalFed+'🍊</span></div>';
+  });
+  document.getElementById('rankList').innerHTML=html;
+}
+
+loadMine();loadRanking();
+setInterval(()=>{loadMine();loadRanking()},30000);
+</script></body></html>

@@ -32,12 +32,12 @@ app.post('/api/posts', (req, res) => {
   const user = state.users[username];
   
   const { title, content, images } = req.body || {};
-  if (!title || !content || !images || images.length === 0) return res.json({ ok: false, msg: '内容不完整' });
+  if (!title || !content) return res.json({ ok: false, msg: '标题和正文不能为空' });
 
   const post = {
     id: 'post-' + crypto.randomBytes(6).toString('hex'),
     author: username, authorName: user.displayName || username, authorAvatar: user.avatar || null,
-    title: String(title).slice(0, 50), content: String(content).slice(0, 2000), images: images,
+    title: String(title).slice(0, 50), content: String(content).slice(0, 2000), images: Array.isArray(images) ? images : [],
     time: Date.now(), likes: [], comments: []
   };
   

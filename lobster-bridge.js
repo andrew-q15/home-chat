@@ -36,7 +36,7 @@ module.exports = function setupLobsterBridge(app, ctx) {
     const bal = ctx.getBalance(userId);
     res.json({
       ok: true,
-      oranges: bal.oranges,
+      oranges: bal.oranges, tradeable: bal.tradeable, bound: bal.bound,
       totalSpent: bal.totalSpent || 0,
     });
   });
@@ -61,12 +61,15 @@ module.exports = function setupLobsterBridge(app, ctx) {
       return res.status(400).json({ ok: false, msg: '数量无效' });
     }
     const target = ctx.state.users[targetName];
+    // 超管受信任：正数加非绑定橘子，负数扣减（优先扣绑定）
+    if (amount > 0) {
+      ctx.addTradeableOrange(target.id, amount);
+    } else {
+      ctx.deductOrange(target.id, -amount);
+    }
     const bal = ctx.getBalance(target.id);
-    // 超管受信任：允许负数（销账）
-    bal.oranges = Math.min(ctx.ORANGE_MAX, bal.oranges + amount);
-    ctx.saveLobster(ctx.lobsterData);
     console.log('[橘子] ' + req.username + ' 给 ' + targetName + ' 加 ' + amount + '，当前 ' + bal.oranges);
-    res.json({ ok: true, oranges: bal.oranges });
+    res.json({ ok: true, oranges: bal.oranges, tradeable: bal.tradeable, bound: bal.bound });
   });
 
   // ============ 超管：直接设置 ============
@@ -84,7 +87,7 @@ module.exports = function setupLobsterBridge(app, ctx) {
     bal.oranges = amount;
     ctx.saveLobster(ctx.lobsterData);
     console.log('[橘子] ' + req.username + ' 设置 ' + targetName + ' 为 ' + amount);
-    res.json({ ok: true, oranges: bal.oranges });
+    res.json({ ok: true, oranges: bal.oranges, tradeable: bal.tradeable, bound: bal.bound });
   });
 
   // ============ 跳蚤市场 ============
@@ -125,7 +128,8 @@ app.get('/api/market', auth, (req, res) => {
         time: l.time,
       };
     }).sort((a, b) => b.time - a.time);
-  res.json({ ok: true, listings: list, myBalance: ctx.getBalance(req.user.id).oranges });
+  const lbMarketBal = ctx.getBalance(req.user.id);
+  res.json({ ok: true, listings: list, myBalance: lbMarketBal.oranges, tradeable: lbMarketBal.tradeable, bound: lbMarketBal.bound });
 });
 
 // ============ 给开发者打赏 ============
@@ -166,7 +170,7 @@ app.post('/api/market/tip', auth, (req, res) => {
   ctx.saveLobster(ctx.lobsterData);
   saveMarket(market);
   console.log('[打赏] ' + req.username + ' → ' + DEVELOPER_NAME + '：' + amount + ' 🍊');
-  res.json({ ok: true, oranges: myBal.oranges, total: market.tips.reduce((s, t) => s + t.amount, 0) });
+  res.json({ ok: true, oranges: myBal.oranges, tradeable: myBal.tradeable, bound: myBal.bound, total: market.tips.reduce((s, t) => s + t.amount, 0) });
 });
 
 // 发布商品
@@ -215,18 +219,13 @@ app.post('/api/market/:id/buy', auth, (req, res) => {
   const sellerGet = item.price - tax;
   buyerBal.oranges -= item.price;
   sellerBal.oranges = Math.min(ctx.ORANGE_MAX, sellerBal.oranges + sellerGet);
-  if (tax > 0) {
-    try {
-      const TF = path.join(__dirname, 'treasury.json');
-      let t = { oranges: 0, history: [] };
-      try { t = JSON.parse(fs.readFileSync(TF, 'utf8')); } catch (e) {}
-      t.oranges = (t.oranges || 0) + tax;
-      if (t.history === undefined) t.history = [];
-      t.history.unshift({ time: Date.now(), type: 'tax', amount: tax, reason: '跳蚤市场交易税《' + item.title + '》', by: 'market' });
-      if (t.history.length > 200) t.history = t.history.slice(0, 200);
-      fs.writeFileSync(TF, JSON.stringify(t, null, 2));
+  if (tax > 0 && ctx.treasury && typeof ctx.treasury.income === 'function') {
+    const r = ctx.treasury.income(tax, '跳蚤市场交易税《' + item.title + '》', 'market');
+    if (r.ok) {
       console.log('[税] 跳蚤市场《' + item.title + '》成交 ' + item.price + ' 🍊，税 ' + tax + ' 🍊 进金库');
-    } catch (e) { console.error('[税] 写金库失败:', e.message); }
+    } else {
+      console.error('[税] 写金库失败:', r.msg);
+    }
   }
   item.sold = true;
   item.soldTo = req.username;
@@ -291,7 +290,7 @@ console.log('[市场] 跳蚤市场已挂载');
     const mySkin = u.skin || null;
     res.json({
       ok: true,
-      myBalance: ctx.getBalance(u.id).oranges,
+      myBalance: ctx.getBalance(u.id).oranges, tradeable: ctx.getBalance(u.id).tradeable, bound: ctx.getBalance(u.id).bound,
       mySkin,
       skins: Object.keys(SKINS).map(k => ({
         id: k, name: SKINS[k].name, price: SKINS[k].price,
@@ -311,9 +310,9 @@ console.log('[市场] 跳蚤市场已挂载');
     if (bal.oranges < SKINS[id].price) {
       return res.status(400).json({ ok: false, msg: '橘子不够（需要 ' + SKINS[id].price + ' 🍊）' });
     }
-    bal.oranges -= SKINS[id].price;
+    ctx.deductOrange(u.id, SKINS[id].price);
     u.skin = id;
-    ctx.saveLobster(ctx.lobsterData);
+    ctx.saveState();
     ctx.saveState();
     if (ctx.io) {
       ctx.io.emit('user_updated', {
@@ -324,7 +323,7 @@ console.log('[市场] 跳蚤市场已挂载');
       });
     }
     console.log('[商店] ' + req.username + ' 买了皮肤 ' + id + '，花费 ' + SKINS[id].price + ' 🍊');
-    res.json({ ok: true, skin: id, orangesLeft: bal.oranges });
+    res.json({ ok: true, skin: id, orangesLeft: bal.oranges, tradeable: bal.tradeable, bound: bal.bound });
   });
 
   // ============ 橘子排行榜 ============

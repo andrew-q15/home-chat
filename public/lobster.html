@@ -160,7 +160,7 @@
           balEl.style.color = '#ff8a80';
           document.getElementById('spent').textContent = '欠款无利息，跑任务或找超管销账 · 累计消耗 ' + data.totalSpent;
         } else {
-          balEl.textContent = data.oranges;
+          balEl.textContent = data.oranges + ' (绑:' + (data.bound||0) + ' 非绑:' + (data.tradeable||0) + ')';
           balEl.style.color = '';
           document.getElementById('spent').textContent = '累计消耗 ' + data.totalSpent;
         }
@@ -200,7 +200,7 @@
         document.getElementById('admin-box').classList.add('open');
         var html = '所有人余额：';
         data.users.forEach(function(u) {
-          html += '<br>· ' + String(u.name).replace(/</g, '&lt;') + '：' + u.oranges + ' 🍊';
+          html += '<br>· ' + String(u.name).replace(/</g, '&lt;') + '：' + u.oranges + ' 🍊 <span style="font-size:10px;color:#999">(绑:' + (u.bound||0) + ' 非绑:' + (u.tradeable||0) + ')</span>';
         });
         document.getElementById('adm-list').innerHTML = html;
       }
@@ -325,11 +325,19 @@
         log(msg.approved ? '✅ 你同意了联网，本次任务后续网络命令直接放行' : '🚫 联网被拒绝' + (msg.timeout ? '（超时）' : ''));
       } else if (msg.type === 'finish') {
         es.close(); es = null;
-        var r = msg.result || {};
-        var debtNote = r.debt ? '（已欠 ' + r.debt + ' 🍊，无利息）' : '';
-        setStatus(r.ok ? '✅ 完成！' + (r.tokens || 0) + ' token = ' + (r.charged || 0) + ' 🍊，' + (r.orangesLeft < 0 ? '现在欠 ' + (-r.orangesLeft) : '剩 ' + r.orangesLeft) + ' 🍊' + debtNote : '❌ 失败：' + (r.msg || ''));
-        if (r.ok) showResult(r.msg);
-        else log('===== 失败：' + (r.msg || '') + ' =====');
+        var r = msg.result;
+        // 兼容字符串结果（服务端直接返回AI文本）和对象结果
+        if (typeof r === 'string') {
+          setStatus('✅ 任务完成');
+          showResult(r);
+        } else if (r && typeof r === 'object') {
+          var debtNote = r.debt ? '（已欠 ' + r.debt + ' 🍊，无利息）' : '';
+          setStatus(r.ok ? '✅ 完成！' + (r.tokens || 0) + ' token = ' + (r.charged || 0) + ' 🍊，' + (r.orangesLeft < 0 ? '现在欠 ' + (-r.orangesLeft) : '剩 ' + r.orangesLeft) + ' 🍊' + debtNote : '❌ 失败：' + (r.msg || ''));
+          if (r.ok) showResult(r.msg);
+          else log('===== 失败：' + (r.msg || '') + ' =====');
+        } else {
+          setStatus('✅ 任务完成（无返回内容）');
+        }
         runBtn.disabled = false;
         loadBalance(); loadHistory();
       }

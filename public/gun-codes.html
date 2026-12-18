@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>三角洲行动 - 改枪码管理</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:#0f1923; color:#e0e0e0; min-height:100vh; }
+.container { max-width:800px; margin:0 auto; padding:20px; }
+h1 { text-align:center; color:#f5a623; margin-bottom:24px; font-size:24px; }
+.form-card { background:#1a2733; border-radius:12px; padding:20px; margin-bottom:24px; border:1px solid #2a3a4a; }
+.form-row { display:flex; gap:12px; margin-bottom:12px; flex-wrap:wrap; }
+.form-row input, .form-row textarea { flex:1; min-width:120px; padding:10px 14px; border:1px solid #2a3a4a; border-radius:8px; background:#0f1923; color:#e0e0e0; font-size:14px; outline:none; }
+.form-row input:focus, .form-row textarea:focus { border-color:#f5a623; }
+.form-row textarea { min-height:40px; resize:vertical; }
+.btn-add { width:100%; padding:12px; background:#f5a623; color:#0f1923; border:none; border-radius:8px; font-size:16px; font-weight:bold; cursor:pointer; transition:background .2s; }
+.btn-add:hover { background:#d4911e; }
+.btn-add:disabled { background:#555; cursor:not-allowed; }
+.list-title { font-size:18px; color:#aaa; margin-bottom:12px; }
+.code-item { background:#1a2733; border-radius:10px; padding:16px; margin-bottom:12px; border:1px solid #2a3a4a; position:relative; }
+.code-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+.gun-name { font-size:16px; font-weight:bold; color:#4fc3f7; }
+.code-meta { font-size:12px; color:#777; }
+.code-value { font-family:"Courier New",monospace; font-size:18px; color:#f5a623; word-break:break-all; margin:8px 0; padding:10px; background:#0f1923; border-radius:6px; user-select:all; }
+.code-note { font-size:13px; color:#aaa; margin-top:6px; font-style:italic; }
+.btn-copy { padding:6px 16px; background:#2a3a4a; color:#e0e0e0; border:1px solid #3a4a5a; border-radius:6px; cursor:pointer; font-size:13px; transition:all .2s; }
+.btn-copy:hover { background:#3a4a5a; }
+.btn-copy.copied { background:#4caf50; border-color:#4caf50; color:#fff; }
+.btn-del { padding:6px 12px; background:transparent; color:#e57373; border:1px solid #e57373; border-radius:6px; cursor:pointer; font-size:13px; margin-left:8px; transition:all .2s; }
+.btn-del:hover { background:#e57373; color:#fff; }
+.empty { text-align:center; color:#555; padding:40px; font-size:16px; }
+.msg { text-align:center; padding:8px; margin-bottom:12px; border-radius:6px; font-size:14px; display:none; }
+.msg.error { display:block; background:#3e2723; color:#ef9a9a; }
+.msg.success { display:block; background:#1b3a1b; color:#a5d6a7; }
+.actions { display:flex; align-items:center; gap:8px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🔫 三角洲行动 · 改枪码</h1>
+  <div id="msgBox" class="msg"></div>
+  <div class="form-card">
+    <div class="form-row">
+      <input id="inGun" placeholder="枪名（必填）" maxlength="50">
+      <input id="inCode" placeholder="改枪码（必填）" maxlength="200">
+    </div>
+    <div class="form-row">
+      <textarea id="inNote" placeholder="备注（可选）" maxlength="200"></textarea>
+    </div>
+    <button class="btn-add" id="btnAdd" onclick="addCode()">➕ 添加改枪码</button>
+  </div>
+  <div class="list-title">📋 改枪码列表</div>
+  <div id="codeList"><div class="empty">加载中...</div></div>
+</div>
+<script>
+const TOKEN = localStorage.getItem('token') || '';
+if (!TOKEN) { document.getElementById('codeList').innerHTML='<div class="empty">请先登录聊天室</div>'; }
+
+function showMsg(text, type) {
+  const el = document.getElementById('msgBox');
+  el.textContent = text;
+  el.className = 'msg ' + type;
+  setTimeout(() => { el.className = 'msg'; }, 3000);
+}
+
+async function loadList() {
+  try {
+    const r = await fetch('/api/gun-codes', { headers: { Authorization: TOKEN } });
+    const d = await r.json();
+    if (!d.ok) { document.getElementById('codeList').innerHTML='<div class="empty">'+(d.msg||'加载失败')+'</div>'; return; }
+    renderList(d.list || []);
+  } catch(e) { document.getElementById('codeList').innerHTML='<div class="empty">网络错误</div>'; }
+}
+
+function renderList(list) {
+  const el = document.getElementById('codeList');
+  if (!list.length) { el.innerHTML='<div class="empty">暂无改枪码，快来添加吧 ✨</div>'; return; }
+  el.innerHTML = list.map(item => {
+    const time = new Date(item.time).toLocaleString('zh-CN');
+    const noteHtml = item.note ? '<div class="code-note">💬 '+escHtml(item.note)+'</div>' : '';
+    return '<div class="code-item">'
+      +'<div class="code-header"><span class="gun-name">'+escHtml(item.gunName)+'</span>'
+      +'<div class="actions">'
+      +'<button class="btn-copy" onclick="copyCode(this,\''+escAttr(item.code)+'\')">📋 复制</button>'
+      +'<button class="btn-del" onclick="delCode(\''+item.id+'\')">删除</button>'
+      +'</div></div>'
+      +'<div class="code-value">'+escHtml(item.code)+'</div>'
+      +noteHtml
+      +'<div class="code-meta">by '+escHtml(item.author)+' · '+time+'</div>'
+      +'</div>';
+  }).join('');
+}
+
+function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function escAttr(s) { return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
+
+async function addCode() {
+  const gun = document.getElementById('inGun').value.trim();
+  const code = document.getElementById('inCode').value.trim();
+  const note = document.getElementById('inNote').value.trim();
+  if (!gun) { showMsg('请输入枪名','error'); return; }
+  if (!code) { showMsg('请输入改枪码','error'); return; }
+  const btn = document.getElementById('btnAdd');
+  btn.disabled = true; btn.textContent = '提交中...';
+  try {
+    const r = await fetch('/api/gun-codes', {
+      method:'POST', headers:{'Content-Type':'application/json', Authorization:TOKEN},
+      body: JSON.stringify({ gunName:gun, code:code, note:note })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      showMsg('添加成功 ✅','success');
+      document.getElementById('inGun').value='';
+      document.getElementById('inCode').value='';
+      document.getElementById('inNote').value='';
+      loadList();
+    } else { showMsg(d.msg||'添加失败','error'); }
+  } catch(e) { showMsg('网络错误','error'); }
+  btn.disabled = false; btn.textContent = '➕ 添加改枪码';
+}
+
+async function copyCode(btn, code) {
+  try {
+    await navigator.clipboard.writeText(code);
+    btn.textContent = '✅ 已复制';
+    btn.classList.add('copied');
+    setTimeout(() => { btn.textContent = '📋 复制'; btn.classList.remove('copied'); }, 2000);
+  } catch(e) {
+    const ta = document.createElement('textarea');
+    ta.value = code; document.body.appendChild(ta);
+    ta.select(); document.execCommand('copy');
+    document.body.removeChild(ta);
+    btn.textContent = '✅ 已复制';
+    btn.classList.add('copied');
+    setTimeout(() => { btn.textContent = '📋 复制'; btn.classList.remove('copied'); }, 2000);
+  }
+}
+
+async function delCode(id) {
+  if (!confirm('确定删除这条改枪码？')) return;
+  try {
+    const r = await fetch('/api/gun-codes/'+id, { method:'DELETE', headers:{ Authorization:TOKEN } });
+    const d = await r.json();
+    if (d.ok) { showMsg('已删除','success'); loadList(); }
+    else { showMsg(d.msg||'删除失败','error'); }
+  } catch(e) { showMsg('网络错误','error'); }
+}
+
+loadList();
+</script>
+</body>
+</html>
