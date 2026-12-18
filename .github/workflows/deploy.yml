@@ -23,13 +23,14 @@ jobs:
             node --check "$f" || exit 1
           done
           echo "PASS 全部 .js 语法通过"
-      - name: Docker 构建测试
-        run: docker build -t orange-test .
 
   deploy:
     name: Deploy to Aliyun
     needs: test
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    # 已停用：部署改为「上传目录 + pm2」，不再走 Docker 镜像。
+    # 下方步骤保留作为历史参考；如需重启，恢复原条件：
+    #   if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    if: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5

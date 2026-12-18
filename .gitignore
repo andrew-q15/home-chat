@@ -85,3 +85,10 @@ restart-chat.sh
 camera-test.sh
 camera-rtsp/
 docs/
+
+# ---- 2026-12-18 清理：备份变体与二进制产物 ----
+*.bak.*
+*.security-backup.*
+server.js.fixed
+orange-host-apk/
+public/*.apk
