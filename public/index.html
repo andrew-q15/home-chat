@@ -966,47 +966,8 @@ body *, body *::before, body *::after {
             <button id="zodiac-btn" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🎊 十二生肖跳舞</button>
             <button id="links-btn" onclick="window.location.href='/links.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🔗 网址分享</button>
             <button id="kitchen-btn" onclick="window.location.href='/kitchen.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">👨‍🍳 赛博厨房</button>
-  <a href="/snacks.html" style="padding:6px 12px; text-decoration:none; font-size:.85em">零食柜</a>            <button id="checkin-btn" onclick="
-  var tk = localStorage.getItem('token');
-  if(!tk) return alert('请先登录');
-  fetch('/api/checkin', {method:'POST', headers:{'Authorization':tk}})
-  .then(r=>r.json()).then(d=>{
-    if(d.ok) {
-      var title = d.isJackpot ? '🎉 连续签到' + d.streak + '天！暴击获得' + d.earn + '🍊！' : '✅ 签到成功！获得' + d.earn + '🍊 (连续' + d.streak + '天)';
-      var milestoneHtml = '';
-      if (d.milestone) {
-        milestoneHtml = '<p style=\'margin:8px 0 0;color:#e74c3c;font-size:15px;font-weight:bold;\'>🏅 解锁称号「' + d.milestone.title + '」</p>';
-        if (d.milestone.sticker) milestoneHtml += '<p style=\'margin:4px 0 0;color:#8e44ad;font-size:13px;\'>+ 稀有贴纸</p>';
-      }
-      if (d.sticker) {
-        var modal = document.createElement('div');
-        modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:9999;display:flex;align-items:center;justify-content:center;';
-        modal.innerHTML = '<div style=\'background:#fff;padding:24px;border-radius:16px;text-align:center;max-width:300px;\'><h2 style=\'margin:0 0 8px;font-size:18px;color:#333;\'>' + title + '</h2>' + milestoneHtml + '<p style=\'margin:8px 0 16px;color:#666;font-size:14px;\'>签到掉落表情包</p><img src=\'' + d.sticker + '\' style=\'width:120px;height:120px;margin-bottom:16px;border-radius:8px;\'><br><button style=\'padding:10px 32px;border:none;border-radius:8px;background:#2a6;color:#fff;font-size:15px;font-weight:bold;cursor:pointer;\' onclick=\'location.reload()\'>收下</button></div>';
-        document.body.appendChild(modal);
-      } else {
-        alert(title);
-        location.reload();
-      }
-    } else {
-      // 断签时显示复活卡选项
-      if (d.msg && d.msg.indexOf('已经签过') === -1) {
-        var revModal = document.createElement('div');
-        revModal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:9999;display:flex;align-items:center;justify-content:center;';
-        revModal.innerHTML = '<div style=\'background:#fff;padding:24px;border-radius:16px;text-align:center;max-width:300px;\'><h2 style=\'margin:0 0 12px;font-size:18px;color:#333;\'>😢 连签中断了</h2><p style=\'margin:0 0 16px;color:#666;font-size:14px;\'>花费 100 🍊 购买复活卡可续上连签</p><button id=\'revive-buy-btn\' style=\'padding:10px 32px;border:none;border-radius:8px;background:#e67e22;color:#fff;font-size:15px;font-weight:bold;cursor:pointer;margin-bottom:8px;\'>💳 购买复活卡 (100🍊)</button><br><button style=\'padding:8px 24px;border:1px solid #999;border-radius:8px;background:transparent;color:#666;font-size:13px;cursor:pointer;\' onclick=\'this.closest("div").parentElement.remove()\'>放弃</button></div>';
-        document.body.appendChild(revModal);
-        document.getElementById('revive-buy-btn').onclick = function(){
-          fetch('/api/checkin/revive', {method:'POST', headers:{'Authorization':tk}})
-          .then(function(r){return r.json();}).then(function(rd){
-            if(rd.ok){ alert(rd.msg); location.reload(); }
-            else { alert(rd.msg); }
-          }).catch(function(){ alert('网络错误'); });
-        };
-      } else {
-        alert(d.msg);
-      }
-    }
-  }).catch(e=>alert('网络错误'));
-" style="width:100%; margin-bottom:8px; padding:8px; border-radius:6px; cursor:pointer; font-weight:bold">📅 每日签到</button>
+  <a href="/snacks.html" style="padding:6px 12px; text-decoration:none; font-size:.85em">零食柜</a>
+            <button id="checkin-btn" onclick="doCheckin()" style="width:100%; margin-bottom:8px; padding:8px; border-radius:6px; cursor:pointer; font-weight:bold">📅 每日签到</button>
             <a href="/orange-chat-host.apk" download style="display:block; width:100%; margin-top:8px; padding:8px; border-radius:6px; text-align:center; text-decoration:none; font-size:13px; font-weight:bold">📱 下载安卓客户端</a>
             <button id="set-bg-btn" style="width:100%; padding:8px; border-radius:6px; cursor:pointer">🎨 聊天背景</button>
             <button id="reset-bg-btn" style="width:100%; margin-top:5px; padding:8px; border-radius:6px; cursor:pointer">🔄 恢复纯白</button>
@@ -1021,6 +982,57 @@ body *, body *::before, body *::after {
       if (window.socket) { window.socket.on(ev, fn); return; }
       window.addEventListener('orange:socket-ready', function(){ window.socket.on(ev, fn); }, { once: true });
     };
+
+    // [橘域网修复] 签到逻辑从内联 onclick 移入 script 块:
+    // 原实现把整段 JS 塞进 onclick="..." 属性, 而 JS 内含裸双引号
+    // (this.closest("div")), 提前闭合了属性, 导致后续脚本被当文本渲染到
+    // 侧栏"实用工具"里, 且每日签到功能自初始提交 7e855a9 起一直失效。
+    function doCheckin(){
+        var tk = localStorage.getItem('token');
+        if(!tk) return alert('请先登录');
+        fetch('/api/checkin', {method:'POST', headers:{'Authorization':tk}})
+        .then(r=>r.json()).then(d=>{
+          if(d.ok) {
+            var title = d.isJackpot ? '🎉 连续签到' + d.streak + '天！暴击获得' + d.earn + '🍊！' : '✅ 签到成功！获得' + d.earn + '🍊 (连续' + d.streak + '天)';
+            var milestoneHtml = '';
+            if (d.milestone) {
+              milestoneHtml = '<p style=\'margin:8px 0 0;color:#e74c3c;font-size:15px;font-weight:bold;\'>🏅 解锁称号「' + d.milestone.title + '」</p>';
+              if (d.milestone.sticker) milestoneHtml += '<p style=\'margin:4px 0 0;color:#8e44ad;font-size:13px;\'>+ 稀有贴纸</p>';
+            }
+            if (d.sticker) {
+              var modal = document.createElement('div');
+              modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:9999;display:flex;align-items:center;justify-content:center;';
+              modal.innerHTML = '<div style=\'background:#fff;padding:24px;border-radius:16px;text-align:center;max-width:300px;\'><h2 style=\'margin:0 0 8px;font-size:18px;color:#333;\'>' + title + '</h2>' + milestoneHtml + '<p style=\'margin:8px 0 16px;color:#666;font-size:14px;\'>签到掉落表情包</p><img src=\'' + d.sticker + '\' style=\'width:120px;height:120px;margin-bottom:16px;border-radius:8px;\'><br><button style=\'padding:10px 32px;border:none;border-radius:8px;background:#2a6;color:#fff;font-size:15px;font-weight:bold;cursor:pointer;\' onclick=\'location.reload()\'>收下</button></div>';
+              document.body.appendChild(modal);
+            } else {
+              alert(title);
+              location.reload();
+            }
+          } else {
+            // [橘域网修复] 原判断是 msg.indexOf('已经签过') === -1, 即「除了已签过之外一律弹复活卡」。
+            // 但 /api/checkin 在 token 失效时返回 401 {ok:false, msg:'未登录'},
+            // 会被误报成「😢 连签中断了, 花 100🍊 买复活卡」, 而该按钮打向的
+            // /api/checkin/revive 后端并不存在(404)。断签时后端是静默把 streak 重置为 1
+            // 并照常签到成功, 根本不会走到这个分支。
+            // 改为: 只有后端显式给出 needRevive 信号时才弹复活卡, 其余一律提示原文。
+            if (d.needRevive) {
+              var revModal = document.createElement('div');
+              revModal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:9999;display:flex;align-items:center;justify-content:center;';
+              revModal.innerHTML = '<div style=\'background:#fff;padding:24px;border-radius:16px;text-align:center;max-width:300px;\'><h2 style=\'margin:0 0 12px;font-size:18px;color:#333;\'>😢 连签中断了</h2><p style=\'margin:0 0 16px;color:#666;font-size:14px;\'>花费 100 🍊 购买复活卡可续上连签</p><button id=\'revive-buy-btn\' style=\'padding:10px 32px;border:none;border-radius:8px;background:#e67e22;color:#fff;font-size:15px;font-weight:bold;cursor:pointer;margin-bottom:8px;\'>💳 购买复活卡 (100🍊)</button><br><button style=\'padding:8px 24px;border:1px solid #999;border-radius:8px;background:transparent;color:#666;font-size:13px;cursor:pointer;\' onclick=\'this.closest("div").parentElement.remove()\'>放弃</button></div>';
+              document.body.appendChild(revModal);
+              document.getElementById('revive-buy-btn').onclick = function(){
+                fetch('/api/checkin/revive', {method:'POST', headers:{'Authorization':tk}})
+                .then(function(r){return r.json();}).then(function(rd){
+                  if(rd.ok){ alert(rd.msg); location.reload(); }
+                  else { alert(rd.msg); }
+                }).catch(function(){ alert('网络错误'); });
+              };
+            } else {
+              alert(d.msg || '签到失败');
+            }
+          }
+        }).catch(e=>alert('网络错误'));
+    }
     (function(){
       var now = new Date();
       var y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate();
