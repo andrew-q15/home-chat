@@ -524,8 +524,9 @@ const upload = multer({
   storage,
   limits: { fileSize: 500 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    // 安全过滤：仅允许白名单 MIME 类型
+    // 安全过滤：仅允许白名单 MIME 类型（原实现算了 allowed 却总是放行，属漏洞）
     const allowed = ALLOWED_MIMES.some(m => file.mimetype.startsWith(m));
+    if (!allowed) return cb(new Error('不支持的文件类型：' + file.mimetype));
     cb(null, true);
   },
 });
@@ -785,10 +786,13 @@ app.get('/api/device/channels', (req, res) => {
   res.json({ ok: true, channels: state.channels });
 });
 
-// 分页历史
+// 分页历史（需登录，且只能看自己可访问的频道）
 app.get('/api/history', (req, res) => {
+  const username = tokens[req.headers.authorization] || (state.tokens && state.tokens[req.headers.authorization]);
+  if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
   const { channel, before, limit } = req.query;
   if (!channel || !ensureChannel(channel)) return res.status(400).json({ ok: false, msg: '频道不存在' });
+  if (!canReadChannel(username, channel)) return res.status(403).json({ ok: false, msg: '无权查看该频道' });
   const lim = Math.min(Number(limit) || 30, 100);
   const list = state.histories[channel];
   let endIdx = list.length;
@@ -802,14 +806,17 @@ app.get('/api/history', (req, res) => {
   res.json({ ok: true, messages: slice, hasMore: startIdx > 0 });
 });
 
-// 搜索
+// 搜索（需登录；只搜自己可访问的频道）
 app.get('/api/search', (req, res) => {
+  const username = tokens[req.headers.authorization] || (state.tokens && state.tokens[req.headers.authorization]);
+  if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
   const { q, channel } = req.query;
   if (!q) return res.json({ ok: true, messages: [] });
   const query = q.toLowerCase();
   const results = [];
-  const chs = channel ? [channel] : state.channels;
+  const chs = channel ? [channel] : channelsFor(username);
   for (const ch of chs) {
+    if (!canReadChannel(username, ch)) continue;
     if (!state.histories[ch]) continue;
     const list = state.histories[ch];
     for (let i = list.length - 1; i >= 0; i--) {
@@ -893,7 +900,7 @@ app.post('/api/story', async (req, res) => {
   let score = 0;
   try {
     const prompt = `极其严格评估：“${storyText}”。重要事实给 8-10 分，一般事实给 3-5 分，废话/重复给 0 分。只输出数字。`;
-    const reply = await callAI(config.AI1.url, config.AI1.model, [
+    const reply = await callAI(config.ORANGE.url, config.ORANGE.model, [
       { role: 'system', content: '冷酷审核员。只输出数字。' }, { role: 'user', content: prompt }
     ], 20);
     let aiScore = parseInt((reply || '').trim(), 10);
@@ -1145,7 +1152,7 @@ app.post('/api/food/cook', async (req, res) => {
   try {
     const prompt = '我用了这些食材做菜：' + ingredientNames + '。调味情况：' + taste + '。请给这道菜起一个简短搞笑的名字（不超过10个字），并写一句不超过30字的食评。直接输出JSON格式：{"name":"菜名", "desc":"食评"}';
 
-    const reply = await callAI(config.AI1.url, config.AI1.model, [
+    const reply = await callAI(config.ORANGE.url, config.ORANGE.model, [
       { role: 'system', content: '幽默的黑暗料理厨师。只输出JSON。' },
       { role: 'user', content: prompt },
     ], 200);
@@ -1767,9 +1774,13 @@ io.on('connection', (socket) => {
     }
     socket._lastMsgs.push(now);
 
+    // 发送即视为停止打字（清掉别人面前的“正在输入”）
+    if (socket._typingTimer) { clearTimeout(socket._typingTimer); socket._typingTimer = null; }
+    if (socket._typingOn) { socket._typingOn = false; socket.to(channel).emit('typing_off', { name }); }
+
     pushMessage(channel, name, text, { kind: 'user', replyTo: opts && opts.replyTo || null });
 
-    if (/@ai\b/i.test(text)) {
+    if (/@ai\b|@橘子/i.test(text)) {
       userMsgCounts[channel] = 0;
       if (!chatState.running) triggerCheck(channel);
       return;
@@ -1826,6 +1837,23 @@ io.on('connection', (socket) => {
 
     // 广播"撤回"事件
     io.to(channel).emit('message_deleted', { messageId, name: removedName });
+  });
+
+  socket.on('typing', () => {
+    const ch = socket.data.channel;
+    if (!ch) return;
+    const now = Date.now();
+    if (now - (socket._lastTypingAt || 0) < 2000) return; // 节流：2s 内最多一跳
+    socket._lastTypingAt = now;
+    if (!socket._typingOn) {
+      socket._typingOn = true;
+      socket.to(ch).emit('typing_on', { name, channel: ch });
+    }
+    if (socket._typingTimer) clearTimeout(socket._typingTimer);
+    socket._typingTimer = setTimeout(() => {
+      socket._typingOn = false;
+      socket.to(ch).emit('typing_off', { name, channel: ch });
+    }, 3000);
   });
 
   socket.on('audio_message', ({ url, duration }) => {
@@ -1943,6 +1971,8 @@ io.on('connection', (socket) => {
     if (String(password) === meta.password) {
       if (!socket.data._pendingPwd) socket.data._pendingPwd = {};
       socket.data._pendingPwd[channel] = meta.password;
+      if (!passwordVerifiedChannels[name]) passwordVerifiedChannels[name] = new Set();
+      passwordVerifiedChannels[name].add(channel);
       socket.emit('password_verified', { channel });
     } else {
       socket.emit('error_msg', '密码错误');
@@ -1950,6 +1980,10 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    // 离开时收掉“正在输入”
+    if (socket._typingOn && socket.data.channel) {
+      socket.to(socket.data.channel).emit('typing_off', { name, channel: socket.data.channel });
+    }
     // 记录离开时间，供"上次没看的消息"统计
     try {
       const u = state.users[name];
@@ -2316,66 +2350,82 @@ function broadcastToUser(username, event, payload) {
   for (const s of sockets) s.emit(event, payload);
 }
 
+// 智谱全免费约束：只允许 bigmodel 的 *-flash 免费模型；非 flash 模型直接拒接，防止误配扣费
+const FREE_MODEL_RE = /flash/i;
+function isVisionModel(m) { return /4\.6v|4v|4-?[0-9]*v/i.test(String(m)); }
+function orangeModels(vision) {
+  const O = config.ORANGE || config.AI1;
+  return vision
+    ? [O.vision.model, ...(O.vision.fallbackModels || [])]
+    : [O.model, ...(O.fallbackModels || [])];
+}
+function freeModelsFor(url, model) {
+  // 视觉模型的降级链只在视觉免费档里选，反之同理
+  const list = [model, ...orangeModels(isVisionModel(model))].filter((m, i, a) => a.indexOf(m) === i);
+  return list.filter(m => !url || !url.includes('bigmodel.cn') || FREE_MODEL_RE.test(m));
+}
+
 async function callAI(url, model, messages, maxTokens) {
   const MAX_RETRIES = 3;
   const BASE_DELAY = 1000;
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), config.AI.fetchTimeout);
-    try {
-      const headers = { "Content-Type": "application/json" };
-      if (config.AI1.apiKey && url.includes("bigmodel.cn")) {
-        headers["Authorization"] = "Bearer " + config.AI1.apiKey;
-      }
-      const res = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model, messages,
-          temperature: 0.5,
-          max_tokens: maxTokens,
-          chat_template_kwargs: { enable_thinking: false },
-        }),
-        signal: controller.signal,
-      });
-      if (res.status === 429 && attempt < MAX_RETRIES) {
+  const candidates = freeModelsFor(url, model);
+  if (candidates.length === 0) candidates.push('glm-4-flash'); // 保底：最稳的免费档
+  for (let mi = 0; mi < candidates.length; mi++) {
+    const useModel = candidates[mi];
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), config.AI.fetchTimeout);
+      try {
+        const headers = { "Content-Type": "application/json" };
+        // 智谱统一注入橘子AI的免费 key
+        const _k = (config.ORANGE && config.ORANGE.apiKey) || config.AI1.apiKey;
+        if (_k && url.includes("bigmodel.cn")) {
+          headers["Authorization"] = "Bearer " + _k;
+        }
+        const res = await fetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: useModel, messages,
+            temperature: 0.5,
+            max_tokens: maxTokens,
+            chat_template_kwargs: { enable_thinking: false },
+          }),
+          signal: controller.signal,
+        });
+        if (res.status === 429 && attempt < MAX_RETRIES) {
+          clearTimeout(timeoutId);
+          const wait = BASE_DELAY * Math.pow(2, attempt) + Math.random() * 500;
+          console.log(`[callAI] 429 rate limited, retry ${attempt + 1}/${MAX_RETRIES} after ${Math.round(wait)}ms`);
+          await new Promise(r => setTimeout(r, wait));
+          continue;
+        }
+        if (!res.ok) {
+          const bodyTxt = await res.text().catch(() => '');
+          // 智谱 1305「访问量过大」/1308 模型不可用 → 切下一个免费候选模型
+          if (/1305|1308|overload|unavailable/i.test(bodyTxt) && mi < candidates.length - 1) {
+            console.log(`[callAI] ${useModel} 拥堵/不可用，降级到 ${candidates[mi + 1]}`);
+            break;
+          }
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        const msgObj = data.choices?.[0]?.message || {};
+        let content = (msgObj.content || "").trim();
+        const markers = ["</think", "</reasoning", "[/think]", "[end of thought]"];
+        let cutAt = content.length;
+        for (const m of markers) {
+          const idx = content.toLowerCase().indexOf(m.toLowerCase());
+          if (idx !== -1 && idx < cutAt) cutAt = idx;
+        }
+        content = content.slice(0, cutAt).trim();
+        return content;
+      } finally {
         clearTimeout(timeoutId);
-        const wait = BASE_DELAY * Math.pow(2, attempt) + Math.random() * 500;
-        console.log(`[callAI] 429 rate limited, retry ${attempt + 1}/${MAX_RETRIES} after ${Math.round(wait)}ms`);
-        await new Promise(r => setTimeout(r, wait));
-        continue;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const msgObj = data.choices?.[0]?.message || {};
-      let content = (msgObj.content || "").trim();
-      const markers = ["</think", "</reasoning", "[/think]", "[end of thought]"];
-      let cutAt = content.length;
-      for (const m of markers) {
-        const idx = content.toLowerCase().indexOf(m.toLowerCase());
-        if (idx !== -1 && idx < cutAt) cutAt = idx;
-      }
-      content = content.slice(0, cutAt).trim();
-      return content;
-    } finally {
-      clearTimeout(timeoutId);
     }
   }
-  throw new Error("callAI: max retries exceeded due to rate limiting");
-}
-
-async function isAI2Online() {
-  const modelsUrl = config.AI2.url.replace('/chat/completions', '/models');
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 2000);
-  try {
-    const res = await fetch(modelsUrl, { signal: controller.signal });
-    return res.ok;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timeoutId);
-  }
+  throw new Error("callAI: 免费模型均不可用（拥堵或配额）");
 }
 
 // ============ 严格判定 SKIP ============
@@ -2387,8 +2437,9 @@ function isSkipReply(reply) {
   return false;
 }
 
-// ============ 检测 ============
+// ============ 检测（橘子AI：单一身份，回答一句即止）============
 async function triggerCheck(channel) {
+  if (require('./ai-maintenance').OFF) return; // 维护中：聊天内 AI 彻底静默
   if (chatState.running) return;
   if (isChecking) return;
   isChecking = true;
@@ -2400,10 +2451,10 @@ async function triggerCheck(channel) {
 
     let reply;
     try {
-      reply = await callAI(config.AI1.url, config.AI1.model, [
-        { role: 'system', content: `你是聊天室助手。
+      reply = await callAI(config.ORANGE.url, config.ORANGE.model, [
+        { role: 'system', content: `你是家庭聊天室的「橘子AI」，热心、幽默、说话简短。
 注意系统规则：本聊天室使用“橘子(🍊)”作为虚拟货币。橘子只能通过系统打赏、发红包、发情报获得，或由超级管理员发放。你作为 AI，没有权限发放或扣除橘子。如果有人向你索要橘子，请直接回 SKIP，不要理他。
-只要有人提问（正经问题、玩笑问题、求助、请教），就直接用一句话回答，不超过30字。完全不是提问时才回SKIP。不要输出其他任何内容。` + getMemoryHint() },
+只要有人提问（正经问题、玩笑问题、求助、请教）或被 @，就用一句话回答，不超过30字。完全不是提问时才回SKIP。不要输出其他任何内容。` + getMemoryHint() + getObsHint() },
         { role: 'user', content: `最近消息：\n${recent}\n\n按规则回答。` },
       ], config.AI.tokensCheck);
     } catch (err) {
@@ -2411,68 +2462,17 @@ async function triggerCheck(channel) {
       return;
     }
 
-    console.log(`[${new Date().toLocaleTimeString()}] AI-1 返回:`, JSON.stringify(reply));
-
     if (isSkipReply(reply)) {
       console.log(`[${new Date().toLocaleTimeString()}] 判定为 SKIP，不触发`);
       return;
     }
 
-    pushMessage(channel, config.AI1.name, reply, { kind: 'ai' });
+    pushMessage(channel, config.ORANGE.name, reply, { kind: 'ai' });
 
     // 背景抽取记忆（不阻塞聊天）
     extractMemories(channel);
-
-    const ai2Online = await isAI2Online();
-    if (!ai2Online) {
-      console.log(`[${new Date().toLocaleTimeString()}] AI-2 离线，跳过链式对话`);
-      return;
-    }
-
-    chatState = {
-      running: true,
-      channel,
-      round: 1,
-      maxRounds: config.AI.maxRounds,
-      timer: null,
-    };
-    chatState.timer = setTimeout(runChatChain, config.AI.delayBetween);
   } finally {
     isChecking = false;
-  }
-}
-
-async function runChatChain() {
-  if (!chatState.running) return;
-  if (chatState.round >= chatState.maxRounds) { chatState.running = false; return; }
-
-  const channel = chatState.channel;
-  const isAI2Turn = chatState.round % 2 === 1;
-  const cfg = isAI2Turn ? config.AI2 : config.AI1;
-  const otherCfg = isAI2Turn ? config.AI1 : config.AI2;
-
-  const recent = state.histories[channel].slice(-10)
-    .filter(m => m.text)
-    .map(m => `${m.name}: ${m.text}`).join('\n');
-
-  try {
-    const reply = await callAI(cfg.url, cfg.model, [
-      { role: 'system', content: `你是 ${cfg.name}。直接说一句话，禁止思考过程，不超过 30 字。` + getObsHint() + getMemoryHint() },
-      { role: 'user', content: `${recent}\n\n你是 ${cfg.name}，一句话回应 ${otherCfg.name}。` },
-    ], config.AI.tokensChat);
-
-    if (reply) pushMessage(channel, cfg.name, reply, { kind: 'ai' });
-    chatState.round++;
-
-    if (chatState.running && chatState.round < chatState.maxRounds) {
-      chatState.timer = setTimeout(runChatChain, config.AI.delayBetween);
-    } else {
-      chatState.running = false;
-    }
-  } catch (err) {
-    if (isAI2Turn) console.log(`[${new Date().toLocaleTimeString()}] AI-2 掉线，链式对话提前结束`);
-    else console.error('AI-1 出错:', err.message);
-    chatState.running = false;
   }
 }
 
@@ -2502,20 +2502,37 @@ function dmAllowed(ch, username) {
 function channelsFor(username) {
   return state.channels.filter(c => !isDmChannel(c) || dmAllowed(c, username));
 }
+// REST 读历史/搜索的频道权限：私聊仅限双方；私密频道仅限 allowedUsers / 管理员 / 当次会话验过密码的人
+// passwordVerifiedChannels: { username: Set(channel) }，由 verify_channel_password 记录
+const passwordVerifiedChannels = {};
+function canReadChannel(username, ch) {
+  if (isDmChannel(ch)) return dmAllowed(ch, username);
+  const meta = state.channelMeta && state.channelMeta[ch];
+  if (meta && meta.type === 'private') {
+    const u = state.users[username];
+    if (u && (u.isAdmin || u.isSuperAdmin)) return true;
+    if (Array.isArray(meta.allowedUsers) && meta.allowedUsers.includes(username)) return true;
+    const pv = passwordVerifiedChannels[username];
+    if (pv && pv.has(ch)) return true;
+    return false;
+  }
+  return true;
+}
 function broadcastChannels() {
   for (const [id, sock] of io.sockets.sockets) {
     sock.emit('channels', channelsFor(sock.data.name));
   }
 }
 
-// 背景抽取记忆：让 AI-1 从最近的对话中挑出值得记住的事实
+// ============ 背景抽取记忆（维护中直接跳过） ============
 async function extractMemories(channel) {
+  if (require('./ai-maintenance').OFF) return;
   try {
     const recent = state.histories[channel].slice(-10)
       .filter(m => m.text && m.kind === 'user')
       .map(m => `${m.name}: ${m.text}`).join('\n');
     if (!recent) return;
-    const reply = await callAI(config.AI1.url, config.AI1.model, [
+    const reply = await callAI(config.ORANGE.url, config.ORANGE.model, [
       { role: 'system', content: '从对话中抽取值得记住的事实（例如：喜好、名字、约定、重要事件）。每行一条，每条不超过 20 字。如果没有值得记的事，只输出「无」。不要输出其他内容。' + getMemoryHint() },
       { role: 'user', content: `对话：\n${recent}\n\n抽取记忆。` },
     ], 200);

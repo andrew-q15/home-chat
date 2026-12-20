@@ -52,15 +52,20 @@ async function generateReport(lang) {
 
   try {
     if (require("./ai-maintenance").OFF) throw new Error("维护中，暂不开放");
-    const res = await fetch((process.env.AI_URL || 'http://localhost:1234') + '/v1/chat/completions', {
+    // 统一走智谱免费模型（云端部署时 localhost:1234 永远连不通）
+    const res = await fetch(config.ORANGE.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(config.ORANGE.apiKey ? { 'Authorization': 'Bearer ' + config.ORANGE.apiKey } : {}),
+      },
       body: JSON.stringify({
-        model: config.AI1.model,
+        model: config.ORANGE.model,
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.7, max_tokens: 200,
-        signal: AbortSignal.timeout(30000), chat_template_kwargs: { enable_thinking: false }
+        chat_template_kwargs: { enable_thinking: false }
       }),
+      signal: AbortSignal.timeout(30000),
     });
     if (!res.ok) throw new Error('AI offline');
     const data = await res.json();
@@ -85,7 +90,7 @@ async function sendReport(lang) {
     
     const text = await generateReport(lang);
     if (!text) return;
-    const sender = (lang === 'en') ? 'AI-1 (EN)' : 'AI-1 早报';
+    const sender = (lang === 'en') ? '橘子AI (EN)' : '橘子AI 早报';
 
     for (const ch of data.channels) {
       await fetch(CHAT_SERVER + '/api/device/say', {

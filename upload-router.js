@@ -124,24 +124,37 @@ app.post('/api/vision', requireAuth, upload.single('image'), async (req, res) =>
   const sysPrompt = '你是环境感知器，只描述场景和物品，绝不描述任何人物。如果画面中有人，只输出四个字："画面中有人"，不描述数量、性别、年龄、衣着、动作。禁止输出：人脸、五官、表情、体型、身份推测。用一句话，不超过 30 字，中文，不要输出思考过程。';
 
   try {
-    const r = await fetch('http://127.0.0.1:1234/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: config.AI1.model,
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'text', text: sysPrompt },
-            { type: 'image_url', image_url: { url: dataUrl } },
-          ],
-        }],
-        max_tokens: 200,
-        temperature: 0.5,
-        chat_template_kwargs: { enable_thinking: false },
-      }),
-    });
-    const data = await r.json();
+    // 统一走智谱免费视觉模型（云端部署时 127.0.0.1:1234 永远连不通）；拥堵自动降级
+    const V = config.ORANGE.vision;
+    const visionCandidates = [V.model, ...(V.fallbackModels || [])].filter(m => /flash/i.test(m));
+    let data = null;
+    for (const vm of visionCandidates) {
+      const r = await fetch(config.ORANGE.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(config.ORANGE.apiKey ? { 'Authorization': 'Bearer ' + config.ORANGE.apiKey } : {}),
+        },
+        body: JSON.stringify({
+          model: vm,
+          messages: [{
+            role: 'user',
+            content: [
+              { type: 'text', text: sysPrompt },
+              { type: 'image_url', image_url: { url: dataUrl } },
+            ],
+          }],
+          max_tokens: 200,
+          temperature: 0.5,
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      data = await r.json().catch(() => ({}));
+      if (r.ok) break;
+      const emsg = (data && data.error && (data.error.message || data.error.code)) || ('HTTP ' + r.status);
+      if (/1305|1308|overload|访问量/i.test(String(emsg)) && vm !== visionCandidates[visionCandidates.length - 1]) continue;
+      throw new Error(emsg);
+    }
     const msgObj = (data.choices && data.choices[0] && data.choices[0].message) || {};
     let desc = (msgObj.content || '').trim();
     const markers = ['</think', '</reasoning'];

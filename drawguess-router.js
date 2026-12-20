@@ -31,37 +31,53 @@ function localBad(s) {
   return BAD_WORDS.some(function (b) { return t.indexOf(norm(b)) >= 0; });
 }
 
-// config.AI1.url 拿不到就当没有 AI；夜间 AI 的教训：AI 不可用不能拖垮主流程
+// 统一走智谱免费 API；拿不到 key/配置就当没有 AI（降级为仅本地黑名单），绝不碰付费模型
 let AI_URL = process.env.AI_URL || null;
+let AI_KEY = '';
+let AI_MODEL = 'glm-4-flash';
 try {
   const c = require('./config');
-  AI_URL = process.env.AI_URL || (c.AI1 && c.AI1.url) || (c.ai && c.ai.url) || (c.AI && c.AI.url) || null;
+  const O = c.ORANGE || c.AI1;
+  AI_URL = O.url || process.env.AI_URL || null;
+  AI_KEY = O.apiKey || '';
+  AI_MODEL = O.model || 'glm-4-flash';
 } catch (e) { AI_URL = process.env.AI_URL || null; }
 
 // true=通过 / false=拒绝 / null=AI 不可用（降级为仅本地黑名单）
 async function aiReview(word) {
   if (!AI_URL) return null;
   if (require("./ai-maintenance").OFF) return null;
-  try {
-    const url = String(AI_URL).replace(/\/+$/, '') + '/v1/chat/completions';
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'local',
-        messages: [{ role: 'user', content:
-          '判断这个词能否作为「你画我猜」题词：要求具体可画，不含真人姓名、隐私信息、色情、暴力、辱骂。只回答 OK 或 NO。词：' + word }],
-        temperature: 0, max_tokens: 8, stream: false,
-        chat_template_kwargs: { enable_thinking: false }
-      }),
-      signal: AbortSignal.timeout(10000)
-    });
-    const j = await r.json();
-    const t = String(((((j.choices || [])[0] || {}).message || {}).content) || '');
-    if (/NO/i.test(t)) return false;
-    if (/OK/i.test(t)) return true;
-    return null;
-  } catch (e) { return null; }
+  const models = [AI_MODEL, 'glm-4.7-flash', 'glm-4-flash'].filter((m, i, a) => /flash/i.test(m) && a.indexOf(m) === i);
+  for (const model of models) {
+    try {
+      const r = await fetch(AI_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(AI_KEY ? { 'Authorization': 'Bearer ' + AI_KEY } : {}),
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content:
+            '判断这个词能否作为「你画我猜」题词：要求具体可画，不含真人姓名、隐私信息、色情、暴力、辱骂。只回答 OK 或 NO。词：' + word }],
+          temperature: 0, max_tokens: 8, stream: false,
+          chat_template_kwargs: { enable_thinking: false }
+        }),
+        signal: AbortSignal.timeout(10000)
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        const emsg = String((j.error && (j.error.message || j.error.code)) || r.status);
+        if (/1305|1308|访问量|overload/i.test(emsg)) continue; // 拥堵→下一个免费档
+        return null;
+      }
+      const t = String(((((j.choices || [])[0] || {}).message || {}).content) || '');
+      if (/NO/i.test(t)) return false;
+      if (/OK/i.test(t)) return true;
+      return null;
+    } catch (e) { return null; }
+  }
+  return null;
 }
 
 module.exports = function setupDrawGuess(app, ctx) {

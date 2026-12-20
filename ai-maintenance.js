@@ -1,7 +1,7 @@
 'use strict';
-// 全局 AI 维护开关：默认停用；仅当 AI_MAINTENANCE=0 时恢复。
-// 停用期间不发起任何外部模型请求，AI 类接口统一返回「维护中，暂不开放」。
-const OFF = process.env.AI_MAINTENANCE !== '0';
+// 全局 AI 维护开关（默认关闭，AI 正常运行）。
+// 仅当显式设 AI_MAINTENANCE=1 时才拦截 AI 接口（应急断流用）。
+const OFF = process.env.AI_MAINTENANCE === '1';
 const MSG = '维护中，暂不开放';
 
 // 纯 AI 入口；不含 /api/verify、/api/drawguess/state、/api/vault 等
