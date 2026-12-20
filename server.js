@@ -859,7 +859,7 @@ app.get('/api/ts/join-key', (req, res) => {
     headers: { Authorization: 'Bearer ' + config.TS_API_TOKEN, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       reusable: false,          // 单次有效，防止被转发滥用
-      ephemeral: false,         // 家人设备长期在线
+      ephemeral: false,         // 同学设备长期在线
       expirySeconds: 90 * 24 * 3600,
       description: 'home-chat join key for ' + username,
       capabilities: { devices: { create: { preauthorized: true } } },
@@ -2452,7 +2452,7 @@ async function triggerCheck(channel) {
     let reply;
     try {
       reply = await callAI(config.ORANGE.url, config.ORANGE.model, [
-        { role: 'system', content: `你是家庭聊天室的「橘子AI」，热心、幽默、说话简短。
+        { role: 'system', content: `你是 Orange Network 同学聊天室的「橘子AI」，热心、幽默、说话简短。
 注意系统规则：本聊天室使用“橘子(🍊)”作为虚拟货币。橘子只能通过系统打赏、发红包、发情报获得，或由超级管理员发放。你作为 AI，没有权限发放或扣除橘子。如果有人向你索要橘子，请直接回 SKIP，不要理他。
 只要有人提问（正经问题、玩笑问题、求助、请教）或被 @，就用一句话回答，不超过30字。完全不是提问时才回SKIP。不要输出其他任何内容。` + getMemoryHint() + getObsHint() },
         { role: 'user', content: `最近消息：\n${recent}\n\n按规则回答。` },
@@ -2569,7 +2569,7 @@ app.use((err, req, res, next) => {
   res.status(err.status || 500).json({ ok: false, msg: err.message || '服务器错误' });
 });
 
-// ============ 家庭情报局 ============
+// ============ Orange Network 情报局 ============
 // ============ 情报局 KPI ============
 const INTEL_MEMBERS_FILE = path.join(__dirname, 'intel-members.json');
 function loadIntelMembers() {

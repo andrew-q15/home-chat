@@ -1,4 +1,4 @@
-// ============ 家庭情报局 ============
+// ============ Orange Network 情报局 ============
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -96,5 +96,5 @@ app.post('/api/intel', async (req, res) => {
   res.json({ ok: true, reward: reward, intel: intelItem });
 });
 
-  console.log('[情报局] 家庭情报局模块已挂载');
+  console.log('[情报局] Orange Network 情报局模块已挂载');
 };
