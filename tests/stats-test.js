@@ -1,5 +1,6 @@
 // ============ /api/stats/dashboard 数据大屏测试 ============
-const URL = 'http://localhost:3000';
+const PORT = process.env.SMOKE_PORT || '3000';
+const URL = 'http://localhost:' + PORT;
 const results = [];
 function report(name, ok, extra) {
   results.push({ name, ok });

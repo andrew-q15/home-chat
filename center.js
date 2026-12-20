@@ -182,14 +182,30 @@ module.exports = function mountAllFeatures(app, io, ctx) {
     setupRadio(io, ctx);
   } catch (e) { console.error("❌ [电台] 挂载失败:", e.message); }
 
-  // 📹 小湃摄像头 RTSP 流媒体服务
+  // 零食/投喂系统（此前为孤儿路由，server.js 从未挂载）
   try {
-    const { app: cameraApp, server: cameraServer, CAMERA_CONFIG } = require('/Users/jianmingqu/home-chat/camera-rtsp/index');
-    // 将摄像头路由挂载到主应用（注意：不要合并 server，避免端口冲突）
-    Object.assign(app, cameraApp);
-    console.log('  📹 [小湃摄像头] 已挂载');
-  } catch (e) { 
-    console.error('❌ [小湃摄像头] 挂载失败:', e.message); 
+    const setupSnacks = require('./snacks-router');
+    setupSnacks(app, ctx);
+    console.log('  ✅ [零食投喂] 已挂载');
+  } catch (e) { console.error('❌ [零食投喂] 挂载失败:', e.message); }
+
+  // 📹 小湃摄像头 RTSP 流媒体服务（可选，仅本机有该目录时启用；服务器上不存在则跳过）
+  try {
+    const fsx = require('fs'), ptx = require('path');
+    const candidates = [
+      ptx.join(__dirname, 'camera-rtsp', 'index.js'),
+      '/Users/jianmingqu/home-chat/camera-rtsp/index.js',
+    ];
+    const hit = candidates.find(p => fsx.existsSync(p));
+    if (hit) {
+      const { app: cameraApp } = require(hit);
+      Object.assign(app, cameraApp);
+      console.log('  📹 [小湃摄像头] 已挂载 (from ' + hit + ')');
+    } else {
+      console.log('  ⏭️  [小湃摄像头] 目录不存在，跳过（云服务器无此硬件）');
+    }
+  } catch (e) {
+    console.error('❌ [小湃摄像头] 挂载失败:', e.message);
   }
 
 };

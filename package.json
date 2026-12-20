@@ -4,8 +4,9 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node server.js"
+    "test": "node tests/run-all.js",
+    "start": "node server.js",
+    "backup:offsite": "bash scripts/offsite-backup.sh"
   },
   "keywords": [],
   "author": "",
@@ -20,5 +21,8 @@
     "socket.io": "^4.8.4",
     "three": "^0.186.1",
     "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
   }
 }

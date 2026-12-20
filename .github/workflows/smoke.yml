@@ -1,0 +1,31 @@
+name: CI - Smoke Tests
+
+on:
+  push:
+    branches: [ main, master, docker-trial ]
+  pull_request:
+    branches: [ main, master, docker-trial ]
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    name: 语法自检 + 冒烟测试
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: 'npm'
+      - run: npm ci
+
+      - name: 全站 JS 语法自检
+        run: |
+          for f in $(find . -maxdepth 1 -name '*.js' -not -name 'security-check.js' -not -name 'atomic-fs.js'); do
+            node --check "$f" || exit 1
+          done
+          for f in tests/*.js; do node --check "$f" || exit 1; done
+          echo "PASS 全部 .js 语法通过"
+
+      - name: 冒烟套件 (隔离实例: market/stats/wall + socket/auth 参考)
+        run: node tests/run-all.js

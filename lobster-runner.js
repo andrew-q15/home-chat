@@ -7,7 +7,7 @@ const { execSync } = require('child_process');
 const running = new Map();
 const queue = [];
 let currentTask = null;
-const WORK_ROOT = '/home/deploy/home-chat/lobster-workspace';
+const WORK_ROOT = process.env.LOBSTER_WORK_ROOT || path.join(__dirname, 'lobster-workspace');
 if (!fs.existsSync(WORK_ROOT)) fs.mkdirSync(WORK_ROOT, { recursive: true });
 
 function userWorkDir(userId) {

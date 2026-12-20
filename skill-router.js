@@ -2,7 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const mammoth = require('mammoth');
 const xlsx = require('xlsx');
-const pdfParse = require('pdf-parse');
+const pdfExtractText = require('./pdf-text');
 const multer = require('multer');
 
 module.exports = function setupSkillRouter(app, ctx) {
@@ -44,8 +44,7 @@ module.exports = function setupSkillRouter(app, ctx) {
             const sheetName = workbook.SheetNames[0];
             content = xlsx.utils.sheet_to_csv(workbook.Sheets[sheetName]);
           } else if (ext === '.pdf') {
-            const data = await pdfParse(file.buffer);
-            content = data.text;
+            content = await pdfExtractText(file.buffer);
           }
           content = content.slice(0, 2000); 
           combinedContent += `\n--- 文件: ${file.originalname} (${ext}) ---\n${content}\n`;

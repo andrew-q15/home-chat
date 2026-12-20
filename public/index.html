@@ -3,6 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icons/orange-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="theme-color" content="#ff9d2e">
 <title>家庭聊天</title>
 <style>
 /* ==========================================================
@@ -1263,6 +1267,7 @@ document.addEventListener('dblclick', (e) => {
         token = t;
         myName = data.username;
         enterChat();
+        setTimeout(function(){ showUnreadBanner(data.unread); }, 1200);
       } else {
         // 后端明确说失效了，才清空
         localStorage.removeItem('token');
@@ -1271,6 +1276,28 @@ document.addEventListener('dblclick', (e) => {
       console.error('自动登录失败', err);
     }
   }
+
+  function showUnreadBanner(n) {
+    try {
+      var old = document.getElementById('unread-banner');
+      if (old) old.remove();
+      if (!n || n < 1) return;
+      var el = document.createElement('div');
+      el.id = 'unread-banner';
+      el.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9999;background:rgba(255,120,30,.95);color:#fff;padding:8px 16px;border-radius:20px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer';
+      el.textContent = '🔔 你离开的这段时间，收到了 ' + (n > 99 ? '99+' : n) + ' 条新消息';
+      el.onclick = function(){ el.remove(); };
+      document.body.appendChild(el);
+      setTimeout(function(){ if (el.parentNode) el.remove(); }, 8000);
+    } catch(e) {}
+  }
+
+  function registerOrangeSW() {
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('/sw.js').catch(function(){});
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', registerOrangeSW); else registerOrangeSW();
 
   function enterChat() {
     authScreen.style.display = 'none';

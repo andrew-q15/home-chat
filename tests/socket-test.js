@@ -1,9 +1,10 @@
 // 聊天室功能自动化测试：两个用户 + 一个旁观者
 const path = require('path');
 const fs = require('fs');
-const { io } = require('/Users/jianmingqu/home-chat/node_modules/socket.io-client');
+const { io } = require('socket.io-client');
 
-const URL = 'http://localhost:3000';
+const PORT = process.env.SMOKE_PORT || '3000';
+const URL = 'http://localhost:' + PORT;
 const results = [];
 function report(name, ok, extra) {
   results.push({ name, ok, extra });
@@ -76,7 +77,7 @@ async function main() {
   // ---- 橘子经济：新用户 0 橘子，超管发放（发命令前必须先进频道）----
   const cBal0 = await (await fetch(URL + '/api/lobster/balance', { headers: { Authorization: tokens._t_c } })).json();
   report('新用户 0 橘子', cBal0.oranges === 0, 'oranges=' + cBal0.oranges);
-  const lbMeta = JSON.parse(fs.readFileSync('/Users/jianmingqu/home-chat/lobster.json', 'utf8'));
+  const lbMeta = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'lobster.json'), 'utf8'));
   A.emit('message', '/admin2 ' + lbMeta.superAdminSecret);
   await waitEvent(A, 'system');
   A.emit('message', '/addorange _t_a 100');
@@ -103,7 +104,7 @@ async function main() {
   const memReply = await waitEvent(A, 'system');
   report('/remember 写入记忆', memReply.includes('记住'), memReply);
   await sleep(300);
-  const memFile = JSON.parse(fs.readFileSync('/Users/jianmingqu/home-chat/memory.json', 'utf8'));
+  const memFile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'memory.json'), 'utf8'));
   const found = memFile.some(m => m.text.includes('苹果'));
   report('memory.json 里出现记忆条目', found);
 
@@ -114,7 +115,7 @@ async function main() {
   // ---- AI 记忆链路（真实调用 LM Studio，@ai 提问；在测试频道里做，不污染真实频道）----
   const testCh = '_测试频道x';
   if (!chansA.includes(testCh)) {
-    A.emit('create_channel', testCh);
+    A.emit('create_channel', { name: testCh });
     await waitEvent(A, 'channels');
   }
   A.emit('join', { channel: testCh });
@@ -152,7 +153,7 @@ async function main() {
   // ---- 创建频道回归 ----
   if (!chansA.includes('_回归频道y')) {
     const chP = waitEvent(A, 'channels');
-    A.emit('create_channel', '_回归频道y');
+    A.emit('create_channel', { name: '_回归频道y' });
     const chList = await chP;
     report('创建频道回归', chList.includes('_回归频道y'));
   } else report('创建频道回归', true, '上一轮已创建');

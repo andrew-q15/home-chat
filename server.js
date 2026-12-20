@@ -19,6 +19,10 @@ require("./racing-router")(io);
 
 app.use(express.json({ limit: "1mb" }));
 
+// ============ 鉴权加固：cookie 兜底（旧 token 方式完全兼容） ============
+const authHard = require('./auth-hardening');
+app.use(authHard.cookieAuthFallback);
+
 // ============ Tailscale 身份识别 ============
 app.use((req, res, next) => {
   const tsLogin = req.headers['tailscale-user-login'];
@@ -28,7 +32,7 @@ app.use((req, res, next) => {
 // ============ 超管页面访问校验 ============
 const SUPER_ADMIN_PAGES = ["/dashboard.html", "/treasury.html", "/night-ai.html"];
 app.get(SUPER_ADMIN_PAGES, (req, res, next) => {
-  const token = req.query.token;
+  const token = req.query.token || (req.cookies && req.cookies[authHard.COOKIE_NAME]);
   if (!token) return res.status(403).send("Forbidden: 需要登录");
   const username = tokens[token];
   if (!username) return res.status(403).send("Forbidden: 无效凭证");
@@ -38,7 +42,7 @@ app.get(SUPER_ADMIN_PAGES, (req, res, next) => {
 });
 app.get("/loan.html", (req, res, next) => {
   if (req.query.tab !== "admin") return next();
-  const token = req.query.token;
+  const token = req.query.token || (req.cookies && req.cookies[authHard.COOKIE_NAME]);
   if (!token) return res.status(403).send("Forbidden: 需要登录");
   const username = tokens[token];
   if (!username) return res.status(403).send("Forbidden: 无效凭证");
@@ -583,7 +587,7 @@ function verifyPassword(password, user) {
 }
 
 // ============ HTTP ============
-app.post('/api/register', (req, res) => {
+app.post('/api/register', authHard.rateLimitAuth, (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !password) return res.json({ ok: false, msg: '用户名和密码不能为空' });
   if (username.length > 20 || password.length < 6) return res.json({ ok: false, msg: '用户名最多 20 字，密码至少 6 位' });
@@ -608,10 +612,11 @@ app.post('/api/register', (req, res) => {
   saveState();
   tokenTimes[token] = Date.now();
   saveState();
+  authHard.setTokenCookie(res, token);
   res.json({ ok: true, token, username, isAdmin: false });
 });
 
-app.post('/api/login', (req, res) => {
+app.post('/api/login', authHard.rateLimitAuth, (req, res) => {
   try {
     const { username, password } = req.body || {};
     console.log('[登录] 尝试登录:', username);
@@ -619,16 +624,19 @@ app.post('/api/login', (req, res) => {
     const user = state.users[username];
     if (!user) {
       console.log('[登录] 失败：用户不存在');
+      authHard.loginFailed(req);
       return res.json({ ok: false, msg: '用户名或密码错误' });
     }
     
     if (!verifyPassword(password, user)) {
       console.log('[登录] 失败：密码错误');
+      authHard.loginFailed(req);
       return res.json({ ok: false, msg: '用户名或密码错误' });
     }
     
     if (user.banned) {
       console.log('[登录] 失败：账号被封禁');
+      authHard.loginFailed(req);
       return res.json({ ok: false, msg: '账号已被封禁' });
     }
 
@@ -637,8 +645,9 @@ app.post('/api/login', (req, res) => {
   saveState();
     tokenTimes[token] = Date.now();
     saveState();
-    
+    authHard.loginOk(req);
     console.log('[登录] 成功:', username);
+    authHard.setTokenCookie(res, token);
     res.json({ ok: true, token, username, isAdmin: !!user.isAdmin, isElderMode: !!user.isElderMode });
   } catch (err) {
     console.error('[登录] 崩溃:', err.message);
@@ -682,7 +691,30 @@ app.post('/api/tailscale-login', (req, res) => {
   const token = crypto.randomBytes(32).toString('hex');
   tokens[token] = username;
   saveState();
+  authHard.setTokenCookie(res, token);
   res.json({ ok: true, token, username, isAdmin: !!user.isAdmin, isSuperAdmin: !!user.isSuperAdmin });
+});
+
+// 退出登录：吊销当前 token + 清 cookie
+app.post('/api/logout', (req, res) => {
+  const token = req.headers.authorization;
+  if (token && tokens[token]) { delete tokens[token]; if (tokenTimes[token]) delete tokenTimes[token]; saveState(); }
+  authHard.clearTokenCookie(res);
+  res.json({ ok: true });
+});
+
+// 会话撤销：超管吊销指定用户全部 token（踢下线/改密后用）
+app.post('/api/admin/revoke-sessions', (req, res) => {
+  const token = req.headers.authorization;
+  const me = tokens[token];
+  if (!me || !state.users[me] || !state.users[me].isSuperAdmin) {
+    return res.status(403).json({ ok: false, msg: '仅超级管理员可操作' });
+  }
+  const target = (req.body || {}).username;
+  if (!target || !state.users[target]) return res.json({ ok: false, msg: '用户不存在' });
+  const n = authHard.revokeUserSessions({ tokens, tokenTimes, state, saveState }, target);
+  try { if (typeof kickUser === 'function') kickUser(target); } catch (e) { /* 未在线 */ }
+  res.json({ ok: true, revoked: n, msg: `已吊销 ${target} 的 ${n} 个会话` });
 });
 
 app.post('/api/forgot-password', (req, res) => {
@@ -701,7 +733,8 @@ app.post('/api/forgot-password', (req, res) => {
 });
 
 app.post('/api/verify', (req, res) => {
-  const { token } = req.body || {};
+  // 兼容三种传法: body.token / Authorization 头 / HttpOnly cookie(中间件已注入 authorization)
+  const token = (req.body || {}).token || req.headers.authorization;
   if (!token) return res.json({ ok: false });
   
   // 内存里找，或者 state 里找
@@ -718,7 +751,20 @@ app.post('/api/verify', (req, res) => {
   }
   
   const verifyBal = getBalance(user.id);
-  res.json({ ok: true, username, isAdmin: !!user.isAdmin, isSuperAdmin: !!user.isSuperAdmin, isElderMode: !!user.isElderMode, lockElderMode: !!user.lockElderMode, oranges: verifyBal.oranges, tradeable: verifyBal.tradeable, bound: verifyBal.bound });
+  // 离线未读统计: 上次离开后别人发的消息
+  let unread = 0;
+  try {
+    const since = user.lastSeen || user.createdAt || 0;
+    const mine = channelsFor(username);
+    for (const ch of (state.histories ? Object.keys(state.histories) : [])) {
+      if (mine.indexOf(ch) === -1) continue;
+      for (const m of state.histories[ch]) {
+        if ((m.time || m.ts || 0) > since && m.name !== username && m.kind !== 'system') unread++;
+      }
+    }
+    user.lastSeen = Date.now();  // 看过即清
+  } catch (e) { /* 不影响主流程 */ }
+  res.json({ ok: true, username, isAdmin: !!user.isAdmin, isSuperAdmin: !!user.isSuperAdmin, isElderMode: !!user.isElderMode, lockElderMode: !!user.lockElderMode, unread, oranges: verifyBal.oranges, tradeable: verifyBal.tradeable, bound: verifyBal.bound });
 });
 
 
@@ -1904,6 +1950,11 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    // 记录离开时间，供"上次没看的消息"统计
+    try {
+      const u = state.users[name];
+      if (u) { u.lastSeen = Date.now(); saveState(); }
+    } catch (e) { /* ignore */ }
     if (socket.data.inBoard) {
       io.to('__board__').emit('board_users', getBoardUsers());
     }
@@ -2773,7 +2824,7 @@ mountAllFeatures(app, io, {
   callAI,
   config,
 });
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 process.on('uncaughtException', (err) => { console.error('[FATAL] Uncaught:', err); });
 process.on('unhandledRejection', (reason) => { console.error('[FATAL] Unhandled:', reason); });
 server.listen(PORT, '0.0.0.0', () => {

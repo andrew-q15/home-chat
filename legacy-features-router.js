@@ -229,7 +229,7 @@ app.post('/api/doctor/upload', upload_doctor.single('file'), async (req, res) =>
 // ============ 赛博急救站 (全格式超级版) ============
 const mammoth = require('mammoth');
 const xlsx = require('xlsx');
-const pdfParse = require('pdf-parse');
+const pdfExtractText = require('./pdf-text');
 const upload_doctor_multi = multer_doctor({ dest: path.join(__dirname, 'public', 'uploads') });
 
 // 与 skill-router.js 重复注册同一路由，已停用；原实现改名留档，避免行为不确定
@@ -272,7 +272,7 @@ app.post('/__legacy_disabled_doctor_multi', upload_doctor_multi.array('files', 1
           content = xlsx.utils.sheet_to_csv(workbook.Sheets[sheetName]);
         } else if (ext === '.pdf') {
           const dataBuffer = fs.readFileSync(file.path);
-          const data = await pdfParse(dataBuffer);
+          const data = { text: await pdfExtractText(dataBuffer) };
           content = data.text;
         }
         content = content.slice(0, 2000); 
