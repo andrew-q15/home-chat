@@ -2370,12 +2370,26 @@ document.addEventListener('dblclick', (e) => {
       const oldHeight = messagesEl.scrollHeight;
       const oldTop = messagesEl.scrollTop;
 
-      // 倒序插入（保证顺序）
-      for (const m of data.messages) {
-        renderMsg(m, true);
-      }
-
-      // 保持滚动位置
+      // /api/history 返回的是时间升序；每条都插在锚点正后，必须从最新的开始插，
+      // 最终才是旧→新排列（早期正序遍历会把整批反转，即用户反馈的排序错乱）
+      liveLoadBatch = true;
+      try {
+        for (let i = data.messages.length - 1; i >= 0; i--) {
+          renderMsg(data.messages[i], true);
+        }
+        // 历史拼接处补日期分隔：按时间序找相邻跨天对（用前兄弟节点防重复）
+        const nodes = Array.prototype.slice.call(messagesEl.querySelectorAll('.msg[data-ts]'));
+        for (let i = nodes.length - 1; i > 0; i--) {
+          const cur = Number(nodes[i].dataset.ts), prev = Number(nodes[i - 1].dataset.ts);
+          const sib = nodes[i].previousElementSibling;
+          if (!(sib && sib.classList.contains('day-divider')) && dayKey(prev) !== dayKey(cur)) {
+            const div = document.createElement('div');
+            div.className = 'day-divider';
+            div.textContent = dayLabel(cur);
+            nodes[i].insertAdjacentElement('beforebegin', div);
+          }
+        }
+      } finally { liveLoadBatch = false; }
       messagesEl.scrollTop = messagesEl.scrollHeight - oldHeight + oldTop;
 
       historyHasMore = data.hasMore;

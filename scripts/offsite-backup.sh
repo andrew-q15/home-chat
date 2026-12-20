@@ -27,7 +27,7 @@ for f in data.json state.json lobster.json memory.json money-ledger.json food.js
          posts.json writings.json market.json board.json bottles.json garden.json \
          auction.json treasury.json quiz.json koi.json fortune.json wall.json \
          wishes.json lists.json links.json sonar.json announcements.json announcement.json \
-         stickers.json night-outputs; do
+         stickers.json intel.json intel-members.json bounties.json night-outputs; do
   [ -e "$DATA_DIR/$f" ] && FILES+=("$f")
 done
 if [ ${#FILES[@]} -eq 0 ]; then echo "[$(date)] 无数据文件可备份"; exit 0; fi

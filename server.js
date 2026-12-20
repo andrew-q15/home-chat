@@ -2834,6 +2834,7 @@ mountAllFeatures(app, io, {
   listData, saveLists, writingsData, saveWritings, moneyLedgerData, saveMoneyLedger,
   pushMessage, broadcastUserUpdate, broadcastChannels, channelsFor, ensureChannel,
   callAI, io, bus, addObservation,
+  addBoundOrange, addTradeableOrange, deductOrange,
   AVATAR_DIR, UPLOAD_DIR,
   handleCommand, kickUser, broadcastToUser, nameToSockets,
   FOOD_DICT,

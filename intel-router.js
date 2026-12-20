@@ -4,7 +4,8 @@ const fs = require('fs');
 const crypto = require('crypto');
 
 module.exports = function setupIntel(app, ctx) {
-  const { tokens, state, io, saveState, getBalance, saveLobster, lobsterData, callAI, config, intelData, saveIntel } = ctx;
+  const { tokens, state, io, saveState, getBalance, saveLobster, lobsterData, callAI, config, intelData, saveIntel,
+    addBoundOrange, addTradeableOrange, deductOrange } = ctx;
 
   const INTEL_FILE = path.join(__dirname, 'intel.json');
   let intelCooldowns = {};
@@ -97,4 +98,307 @@ app.post('/api/intel', async (req, res) => {
 });
 
   console.log('[情报局] Orange Network 情报局模块已挂载');
+
+  // ============ 情报悬赏（问题托管发放，满意自动付，争议移交超管）============
+  const BOUNTY_FILE = path.join(__dirname, 'bounties.json');
+  function loadBounties() {
+    try { const d = JSON.parse(fs.readFileSync(BOUNTY_FILE, 'utf8')); if (!Array.isArray(d)) return []; } catch (e) { return []; }
+    return d;
+  }
+  function saveBounties(d) {
+    try { fs.writeFileSync(BOUNTY_FILE, JSON.stringify(d, null, 2)); } catch (e) {}
+  }
+  let bounties = loadBounties();
+  if (bounties.length > 300) bounties = bounties.slice(0, 300);
+
+  const BOUNTY_MAX = 100000;           // 单条悬赏上限
+  // 冷却可用环境变量调低（测试/应急），默认 60s / 5s
+  const BOUNTY_CREATE_COOLDOWN = process.env.BOUNTY_CREATE_CD != null ? Math.max(0, Number(process.env.BOUNTY_CREATE_CD) || 0) : 60 * 1000;
+  const BOUNTY_ANSWER_COOLDOWN = process.env.BOUNTY_ANSWER_CD != null ? Math.max(0, Number(process.env.BOUNTY_ANSWER_CD) || 0) : 5 * 1000;
+  let bountyLastCreate = {}, bountyLastAnswer = {};
+
+  function bountyById(id) { return bounties.find(b => b.id === id); }
+  function isSuper(username) { const u = state.users[username]; return !!(u && u.isSuperAdmin); }
+  function uidOf(username) { const u = state.users[username]; return u ? u.id : null; }
+  function dispName(username) { const u = state.users[username]; return (u && u.displayName) || username; }
+
+  // 扣款并记录构成（先绑定后非绑定），用于退款原路返还
+  function bountyDeduct(userId, amount) {
+    const bal = getBalance(userId);
+    const boundBefore = Math.max(0, bal.bound), tradeBefore = Math.max(0, bal.tradeable);
+    deductOrange(userId, amount);
+    const fromBound = boundBefore - Math.max(0, bal.bound);
+    const fromTradeable = tradeBefore - Math.max(0, bal.tradeable);
+    saveLobster(lobsterData);
+    return { fromBound, fromTradeable };
+  }
+  function bountyRefund(userId, parts) {
+    if (parts.fromBound > 0) addBoundOrange(userId, parts.fromBound);
+    if (parts.fromTradeable > 0) addTradeableOrange(userId, parts.fromTradeable);
+    saveLobster(lobsterData);
+  }
+  function broadcastBounty(b, note) {
+    const payload = { id: b.id, note: note || null };
+    io.emit('bounty_updated', payload);
+  }
+
+  // 创建悬赏：立即托管，防跑单
+  app.post('/api/bounty/create', (req, res) => {
+    const username = tokens[req.headers.authorization];
+    if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
+    const user = state.users[username];
+    const q = String((req.body || {}).question || '').trim();
+    const bound = Math.floor(Number((req.body || {}).bound) || 0);
+    const tradeable = Math.floor(Number((req.body || {}).tradeable) || 0);
+    if (!q || q.length > 200) return res.json({ ok: false, msg: '问题为空或太长（≤200字）' });
+    if (bound < 0 || tradeable < 0 || bound + tradeable <= 0) return res.json({ ok: false, msg: '悬赏金额不对' });
+    if (bound + tradeable > BOUNTY_MAX) return res.json({ ok: false, msg: '单条悬赏最多 ' + BOUNTY_MAX + ' 🍊' });
+    const now = Date.now();
+    if (now - (bountyLastCreate[user.id] || 0) < BOUNTY_CREATE_COOLDOWN) return res.json({ ok: false, msg: '发太快了，歇一分钟再说' });
+    const bal = getBalance(user.id);
+    if (bal.oranges < bound + tradeable) return res.json({ ok: false, msg: '橘子不够（需要 ' + (bound + tradeable) + ' 🍊，当前 ' + Math.floor(bal.oranges) + '）' });
+    const parts = bountyDeduct(user.id, bound + tradeable);
+    bountyLastCreate[user.id] = now;
+    const b = {
+      id: 'bty-' + crypto.randomBytes(4).toString('hex'),
+      question: q, type: (req.body && req.body.type) || 'question',
+      creator: username, creatorId: user.id, creatorName: user.displayName || username,
+      rewardBound: parts.fromBound, rewardTradeable: parts.fromTradeable,
+      status: 'open', answers: [], interested: [], unlocked: false, unlockTip: null,
+      created: now, settled: null, adminNote: null,
+    };
+    bounties.unshift(b);
+    if (bounties.length > 300) bounties.length = 300;
+    saveBounties(bounties);
+    saveState();
+    broadcastBounty(b, 'created');
+    res.json({ ok: true, bounty: b, oranges: getBalance(user.id).oranges });
+  });
+
+  // 隐私视图：路人只见🔒数量；回答者见自己那条；发布者见全部；超管见全部
+  app.get('/api/bounty/list', (req, res) => {
+    const username = tokens[req.headers.authorization];
+    if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
+    const me = uidOf(username);
+    const list = bounties.slice(0, 100).map(b => {
+      const isCreator = b.creator === username;
+      const superMe = isSuper(username);
+      const isInterested = (b.interested || []).includes(username);
+      // 可见范围：发布者/超管全见；其他人——自己写的回答永远可见；
+      // 开放答案后，感兴趣者（或已采纳时所有人）可见被采纳的那条
+      let answers;
+      if (isCreator || superMe) answers = b.answers;
+      else {
+        answers = b.answers.filter(a => a.userId === me);
+        if (b.unlocked && isInterested) {
+          const extra = b.acceptedAnswerId
+            ? b.answers.filter(a => a.id === b.acceptedAnswerId)
+            : b.answers;
+          const seen = new Set(answers.map(a => a.id));
+          answers = answers.concat(extra.filter(a => !seen.has(a.id)));
+        }
+      }
+      return Object.assign({}, b, {
+        answers,
+        answerCount: b.answers.length,
+        interestCount: (b.interested || []).length,
+        iAmInterested: isInterested,
+        amCreator: isCreator,
+        // 路人不应知道谁在感兴趣（防社交压力），仅发布者可见名单
+        interested: (isCreator || superMe) ? b.interested : undefined,
+        lockedCount: Math.max(0, b.answers.length - answers.length),
+      });
+    });
+    res.json({ ok: true, bounties: list, amISuper: isSuper(username) });
+  });
+
+  // 感兴趣：计数公开；名单仅发布者/超管可见；可取消
+  app.post('/api/bounty/interested', (req, res) => {
+    const username = tokens[req.headers.authorization];
+    if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
+    const b = bountyById(req.body && req.body.id);
+    if (!b) return res.json({ ok: false, msg: '悬赏不存在' });
+    if (b.creator === username) return res.json({ ok: false, msg: '自己不需要感兴趣' });
+    if (!b.interested) b.interested = [];
+    const i = b.interested.indexOf(username);
+    if (i === -1) b.interested.push(username); else b.interested.splice(i, 1);
+    saveBounties(bounties);
+    broadcastBounty(b, i === -1 ? 'interested' : 'uninterested');
+    res.json({ ok: true, interestCount: b.interested.length, iAmInterested: i === -1 });
+  });
+
+  // 开放答案：发布者手动揭晓。可选追加「揭秘小费」由全体感兴趣者平分（绑/非绑各自整除，余数不退）
+  app.post('/api/bounty/unlock', (req, res) => {
+    const username = tokens[req.headers.authorization];
+    if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
+    const b = bountyById(req.body && req.body.id);
+    if (!b) return res.json({ ok: false, msg: '悬赏不存在' });
+    if (b.creator !== username) return res.status(403).json({ ok: false, msg: '只有发布者可开放答案' });
+    if (b.unlocked) return res.json({ ok: false, msg: '已经开放过了' });
+    if (!b.answers.length) return res.json({ ok: false, msg: '还没有回答，开放个寂寞' });
+    const tipBound = Math.max(0, Math.floor(Number((req.body || {}).bound) || 0));
+    const tipTrade = Math.max(0, Math.floor(Number((req.body || {}).tradeable) || 0));
+    const fans = (b.interested || []).filter(n => state.users[n] && n !== username);
+    if (tipBound + tipTrade > 0) {
+      const bal = getBalance(uidOf(username));
+      if (bal.oranges < tipBound + tipTrade) return res.json({ ok: false, msg: '小费不够（需 ' + (tipBound + tipTrade) + ' 🍊）' });
+      bountyDeduct(uidOf(username), tipBound + tipTrade);
+      if (fans.length > 0) {
+        const eachB = Math.floor(tipBound / fans.length), eachT = Math.floor(tipTrade / fans.length);
+        for (const fn of fans) {
+          if (eachB > 0) addBoundOrange(uidOf(fn), eachB);
+          if (eachT > 0) addTradeableOrange(uidOf(fn), eachT);
+        }
+        // 整除余数原路退回发布者，不多扣
+        const leftB = tipBound - eachB * fans.length, leftT = tipTrade - eachT * fans.length;
+        if (leftB > 0 || leftT > 0) bountyRefund(uidOf(username), { fromBound: leftB, fromTradeable: leftT });
+      } else {
+        // 无人感兴趣：小费全退
+        bountyRefund(uidOf(username), { fromBound: tipBound, fromTradeable: tipTrade });
+      }
+      b.unlockTip = { bound: tipBound, tradeable: tipTrade, shared: fans.length };
+    }
+    b.unlocked = true;
+    // 无小费也要通知感兴趣的人来看
+    for (const fn of fans) {
+      const socks = ctx.nameToSockets && ctx.nameToSockets[fn];
+      if (socks) for (const s of socks) s.emit('bounty_unlocked', { bountyId: b.id, question: b.question, tip: (b.unlockTip ? Math.floor((b.unlockTip.bound + b.unlockTip.tradeable) / Math.max(1, fans.length)) : 0) });
+    }
+    b.unlocked = true;
+    saveBounties(bounties); saveState();
+    broadcastBounty(b, 'unlocked');
+    res.json({ ok: true, msg: '答案已开放' + (fans.length ? '，' + fans.length + ' 个感兴趣的人收到' : ''), interestCount: fans.length });
+  });
+
+  // 回答：仅发布者与回答者本人可见（服务端已过滤，见 list）
+  app.post('/api/bounty/answer', (req, res) => {
+    const username = tokens[req.headers.authorization];
+    if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
+    const user = state.users[username];
+    const { id, text } = req.body || {};
+    const b = bountyById(id);
+    if (!b) return res.json({ ok: false, msg: '悬赏不存在' });
+    if (b.status !== 'open') return res.json({ ok: false, msg: '该悬赏已结束' });
+    if (b.creator === username) return res.json({ ok: false, msg: '自己不能回答自己的悬赏' });
+    const t = String(text || '').trim();
+    if (!t || t.length > 300) return res.json({ ok: false, msg: '回答为空或太长' });
+    if (b.answers.length >= 20) return res.json({ ok: false, msg: '回答满了' });
+    const now = Date.now();
+    if (now - (bountyLastAnswer[user.id] || 0) < BOUNTY_ANSWER_COOLDOWN) return res.json({ ok: false, msg: '慢点答，防抖中' });
+    if (b.answers.some(a => a.userId === user.id)) return res.json({ ok: false, msg: '你已经答过了' });
+    bountyLastAnswer[user.id] = now;
+    const ans = { id: 'ans-' + crypto.randomBytes(3).toString('hex'), userId: user.id, username, name: user.displayName || username, text: t, time: now, paid: false };
+    b.answers.push(ans);
+    saveBounties(bounties);
+    // 定向通知发布者
+    const socks = ctx.nameToSockets && ctx.nameToSockets[b.creator];
+    if (socks) for (const s of socks) s.emit('bounty_answer', { bountyId: b.id, answerId: ans.id, question: b.question, name: ans.name });
+    broadcastBounty(b, 'answered');
+    res.json({ ok: true, answer: ans });
+  });
+
+  // 发布者满意 → 自动全额支付
+  app.post('/api/bounty/accept', (req, res) => {
+    const username = tokens[req.headers.authorization];
+    if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
+    const { id, answerId } = req.body || {};
+    const b = bountyById(id);
+    if (!b) return res.json({ ok: false, msg: '悬赏不存在' });
+    if (b.creator !== username) return res.status(403).json({ ok: false, msg: '只有发布者能采纳' });
+    if (b.status !== 'open') return res.json({ ok: false, msg: '该悬赏已结算' });
+    const ans = b.answers.find(a => a.id === answerId);
+    if (!ans) return res.json({ ok: false, msg: '回答不存在' });
+    // 回答者已注销 → 退款
+    if (!state.users[ans.username]) {
+      bountyRefund(b.creatorId, { fromBound: b.rewardBound, fromTradeable: b.rewardTradeable });
+      b.status = 'refunded'; b.settled = Date.now();
+      saveBounties(bounties); saveState(); broadcastBounty(b, 'refunded');
+      return res.json({ ok: true, msg: '回答者不存在，赏金已退回' });
+    }
+    if (ans.userId) { bountyRefund(ans.userId, { fromBound: b.rewardBound, fromTradeable: b.rewardTradeable }); ans.paid = true; }
+    for (const a of b.answers) if (a.id !== ans.id) a.paid = false;
+    b.status = 'paid'; b.acceptedAnswerId = ans.id; b.settled = Date.now();
+    saveBounties(bounties); saveState();
+    broadcastBounty(b, 'paid');
+    // 给回答者发一条私聊/系统提示
+    const asocks = ctx.nameToSockets && ctx.nameToSockets[ans.username];
+    if (asocks) for (const s of asocks) s.emit('bounty_won', { bountyId: b.id, question: b.question, amount: b.rewardBound + b.rewardTradeable, from: b.creatorName });
+    res.json({ ok: true, msg: '赏金已支付：' + ans.name + ' 获得 ' + (b.rewardBound + b.rewardTradeable) + ' 🍊' });
+  });
+
+  // 发布者不满意 → 移交超管
+  app.post('/api/bounty/dispute', (req, res) => {
+    const username = tokens[req.headers.authorization];
+    if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
+    const { id, answerId, reason } = req.body || {};
+    const b = bountyById(id);
+    if (!b) return res.json({ ok: false, msg: '悬赏不存在' });
+    if (b.creator !== username && !isSuper(username)) return res.status(403).json({ ok: false, msg: '只有发布者能发起争议' });
+    if (b.status !== 'open') return res.json({ ok: false, msg: '该悬赏已结算' });
+    b.status = 'disputed';
+    b.dispute = { by: username, answerId: answerId || null, reason: String(reason || '').slice(0, 200), time: Date.now() };
+    saveBounties(bounties);
+    broadcastBounty(b, 'disputed');
+    // 通知超管（在线即推）
+    for (const [un, u] of Object.entries(state.users)) {
+      if (u.isSuperAdmin && ctx.nameToSockets && ctx.nameToSockets[un]) {
+        for (const s of ctx.nameToSockets[un]) s.emit('bounty_dispute', { bountyId: b.id, question: b.question, by: username });
+      }
+    }
+    res.json({ ok: true, msg: '已移交超管审批' });
+  });
+
+  // 无人回答前可取消，全额退款
+  app.post('/api/bounty/cancel', (req, res) => {
+    const username = tokens[req.headers.authorization];
+    if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
+    const b = bountyById(req.body && req.body.id);
+    if (!b) return res.json({ ok: false, msg: '悬赏不存在' });
+    if (b.creator !== username) return res.status(403).json({ ok: false, msg: '只有发布者可取消' });
+    if (b.status !== 'open') return res.json({ ok: false, msg: '已有回答/已结算，不能直接取消（可发起争议）' });
+    if (b.answers.length > 0) return res.json({ ok: false, msg: '已有 ' + b.answers.length + ' 个回答，请采纳或发起争议' });
+    bountyRefund(b.creatorId, { fromBound: b.rewardBound, fromTradeable: b.rewardTradeable });
+    b.status = 'cancelled'; b.settled = Date.now();
+    saveBounties(bounties); saveState(); broadcastBounty(b, 'cancelled');
+    res.json({ ok: true, msg: '已取消，托管赏金全额退回' });
+  });
+
+  // 超管裁决：pay（支付选中回答）/ refund（退发布者）/ split（对半分）
+  app.post('/api/bounty/admin-decide', (req, res) => {
+    const username = tokens[req.headers.authorization];
+    if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
+    if (!isSuper(username)) return res.status(403).json({ ok: false, msg: '仅超级管理员可裁决' });
+    const { id, action, answerId, note } = req.body || {};
+    const b = bountyById(id);
+    if (!b) return res.json({ ok: false, msg: '悬赏不存在' });
+    if (b.status !== 'disputed') return res.json({ ok: false, msg: '该悬赏不在争议状态' });
+    const totalBound = b.rewardBound, totalTrade = b.rewardTradeable, total = totalBound + totalTrade;
+    const ans = answerId ? b.answers.find(a => a.id === answerId) : null;
+    const ansUser = ans ? state.users[ans.username] : null;
+    b.adminNote = String(note || '').slice(0, 200);
+    if (action === 'pay') {
+      if (!ans || !ansUser) return res.json({ ok: false, msg: '需指定有效回答' });
+      bountyRefund(ansUser.id, { fromBound: totalBound, fromTradeable: totalTrade });
+      ans.paid = true; b.status = 'paid'; b.acceptedAnswerId = ans.id;
+    } else if (action === 'refund') {
+      bountyRefund(b.creatorId, { fromBound: totalBound, fromTradeable: totalTrade });
+      b.status = 'refunded';
+    } else if (action === 'split') {
+      if (!ans || !ansUser) return res.json({ ok: false, msg: '需指定有效回答' });
+      // 对半：非绑定可拆，绑定部分优先给回答者（干活的人）
+      const half = Math.floor(total / 2);
+      const ansBound = Math.min(totalBound, half);
+      const ansTrade = Math.min(totalTrade, half - ansBound);
+      bountyRefund(ansUser.id, { fromBound: ansBound, fromTradeable: ansTrade });
+      bountyRefund(b.creatorId, { fromBound: totalBound - ansBound, fromTradeable: totalTrade - ansTrade });
+      ans.paid = true; b.status = 'split'; b.acceptedAnswerId = ans.id;
+    } else {
+      return res.json({ ok: false, msg: 'action 需为 pay/refund/split' });
+    }
+    b.settled = Date.now();
+    saveBounties(bounties); saveState(); broadcastBounty(b, 'admin-decided');
+    res.json({ ok: true, msg: '已裁决：' + b.status });
+  });
+
+  console.log('[情报局] 悬赏模块已挂载（托管/采纳/争议/超管裁决）');
 };

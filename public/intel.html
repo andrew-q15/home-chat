@@ -242,6 +242,49 @@
 
 <div id="kpi-area"></div>
 
+<!-- 🎯 情报悬赏 -->
+<style>
+  #bounty-area { margin-bottom: 24px; }
+  .bty-card { background: #000; border: 1px solid rgba(255,152,0,.35); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; color: #eee; }
+  .bty-card h3 { margin: 0 0 8px; font-size: 15px; color: #ffb74d; }
+  .bty-q { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+  .bty-meta { font-size: 12px; color: #999; display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+  .bty-meta .rw { color: #ffeb3b; font-weight: 700; }
+  .bty-badge { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: rgba(255,255,255,.12); color: #ccc; margin-right: 6px; }
+  .bty-badge.open { background: rgba(105,240,174,.15); color: #69f0ae; }
+  .bty-badge.paid { background: rgba(255,235,59,.15); color: #ffeb3b; }
+  .bty-badge.disputed { background: rgba(255,82,82,.18); color: #ff8a80; }
+  .bty-badge.unlocked { background: rgba(79,195,247,.18); color: #4fc3f7; }
+  .bty-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .bty-btns button, .bty-ans button { padding: 6px 14px; border: none; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; background: rgba(255,152,0,.2); color: #ffb74d; }
+  .bty-btns button:hover { background: rgba(255,152,0,.35); }
+  .bty-btns button.on { background: #ff9800; color: #000; }
+  .bty-ans-list { margin-top: 8px; }
+  .bty-ans { background: rgba(255,255,255,.06); border-radius: 8px; padding: 8px 12px; margin-bottom: 6px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .bty-ans .who { color: #4fc3f7; font-size: 12px; margin-right: 8px; }
+  .bty-lock { color: #777; font-size: 12px; }
+  .bty-reply { display: flex; gap: 8px; margin-top: 8px; }
+  .bty-reply input { flex: 1; padding: 8px 10px; border-radius: 6px; border: 1px solid #444; background: #111; color: #fff; outline: none; font-size: 13px; }
+  .bty-create { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .bty-create input { padding: 9px 10px; border-radius: 6px; border: 1px solid #444; background: #111; color: #fff; outline: none; font-size: 13px; }
+  .bty-create .q { flex: 2; min-width: 220px; }
+  .bty-create .amt { width: 110px; }
+  .bty-create button { padding: 9px 18px; background: #ff9800; color: #000; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; }
+  #bounty-toggle { background: #000; color: #ffb74d; border: 1px solid rgba(255,152,0,.4); border-radius: 8px; padding: 10px 16px; width: 100%; text-align: left; font-size: 15px; font-weight: 700; cursor: pointer; margin-bottom: 10px; }
+</style>
+<div id="bounty-area">
+  <button id="bounty-toggle">🎯 情报悬赏 · 提问定价，答者保密，满意自动付（点击展开/收起）</button>
+  <div id="bounty-body" style="display:none">
+    <div class="bty-create">
+      <input class="q" id="bty-q" maxlength="200" placeholder="悬赏问题（如：老师今晚吃了啥）">
+      <input class="amt" id="bty-bound" type="number" min="0" placeholder="绑定🍊" value="50">
+      <input class="amt" id="bty-trade" type="number" min="0" placeholder="非绑定🍊" value="0">
+      <button id="bty-create-btn">发布悬赏（立即托管）</button>
+    </div>
+    <div id="bounty-list"></div>
+  </div>
+</div>
+
 <div id="hub-area">
   <div class="hub-title">
     <span>🌐 万能数据站</span>
@@ -402,6 +445,161 @@ window.socket = socket; // [橘域网修复] 统一暴露全局
       submitBtn.textContent = '贴情报，得 2 🍊';
     });
   });
+})();
+</script>
+
+<script>
+/* 🎯 情报悬赏前端：感兴趣/回答/采纳/争议/开放答案/超管裁决 */
+(function() {
+  var token = localStorage.getItem('token');
+  if (!token) return;
+  function showToast(msg, isError) {
+    var el = document.getElementById('toast');
+    if (!el) { alert(msg); return; }
+    el.textContent = msg;
+    el.style.background = isError ? '#d32f2f' : '#323232';
+    el.classList.add('show');
+    setTimeout(function() { el.classList.remove('show'); }, 3000);
+  }
+  var listEl = document.getElementById('bounty-list');
+  var bodyEl = document.getElementById('bounty-body');
+  var toggleBtn = document.getElementById('bounty-toggle');
+  if (!listEl) return;
+  var cache = [], amISuper = false, myName = localStorage.getItem('username') || '';
+
+  function H() { return { 'Authorization': token, 'Content-Type': 'application/json' }; }
+  function post(path, body) {
+    return fetch(path, { method: 'POST', headers: H(), body: JSON.stringify(body || {}) })
+      .then(function(r) { return r.json(); });
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function load() {
+    fetch('/api/bounty/list', { headers: H() }).then(function(r) { return r.json(); }).then(function(d) {
+      if (!d.ok) return; cache = d.bounties || []; amISuper = !!d.amISuper; render();
+    }).catch(function() {});
+  }
+  var STATUS = { open: ['征集中', 'open'], paid: ['已支付 💰', 'paid'], disputed: ['争议中 🚨', 'disputed'], cancelled: ['已取消', ''], refunded: ['已退款', ''], split: ['超管对半裁', 'paid'] };
+  function render() {
+    if (!cache.length) { listEl.innerHTML = '<div style="color:#777;font-size:13px">还没有悬赏，丢第一个问题出来</div>'; return; }
+    listEl.innerHTML = cache.map(function(b) {
+      var st = STATUS[b.status] || [b.status, ''];
+      var h = '<div class="bty-card" data-bid="' + b.id + '">';
+      h += '<div class="bty-q">' + esc(b.question) + '</div>';
+      h += '<div class="bty-meta"><span>🎖 ' + esc(b.creatorName) + '</span>'
+        + '<span class="rw">' + b.rewardBound + '绑 + ' + b.rewardTradeable + '非绑 🍊</span>'
+        + '<span>🔒 ' + b.answerCount + ' 个回答</span><span>🔥 ' + (b.interestCount || 0) + ' 人感兴趣</span></div>';
+      h += '<span class="bty-badge ' + st[1] + '">' + st[0] + '</span>';
+      if (b.unlocked) h += '<span class="bty-badge unlocked">答案已开放' + (b.unlockTip ? ' · 小费分 ' + b.unlockTip.shared + ' 人' : '') + '</span>';
+      // 回答列表（服务端已按权限裁剪）
+      h += '<div class="bty-ans-list">';
+      (b.answers || []).forEach(function(a) {
+        h += '<div class="bty-ans"><div><span class="who">' + esc(a.name) + '</span>' + esc(a.text) + '</div>';
+        if (b.amCreator && b.status === 'open') h += '<button data-accept="' + a.id + '">采纳并支付</button>';
+        if (b.amCreator && b.status === 'open') h += '<button data-dispute="' + a.id + '">不满意⚖️</button>';
+        if (a.id === b.acceptedAnswerId) h += '<span class="bty-badge paid">✔ 已采纳</span>';
+        h += '</div>';
+      });
+      if (b.lockedCount > 0) h += '<div class="bty-lock">🔒 另有 ' + b.lockedCount + ' 条回答仅发布者可见</div>';
+      h += '</div>';
+      // 操作行
+      h += '<div class="bty-btns">';
+      if (!b.amCreator && b.status === 'open') {
+        h += '<button data-int>' + (b.iAmInterested ? '🔥 已感兴趣(取消)' : '🔥 感兴趣') + '</button>';
+        h += '<button data-ansbtn>✍️ 回答（仅你和TA可见）</button>';
+      }
+      if (b.amCreator && b.status === 'open') {
+        if (!b.answers.length) h += '<button data-cancel>❌ 取消退款</button>';
+        if (!b.unlocked && b.answers.length) h += '<button data-unlock>🔓 开放答案给感兴趣的人</button>';
+        if (b.answers.length) h += '<button data-dispute="">都不满意⚖️移交超管</button>';
+        if (b.amCreator && b.interested) h += '<span class="bty-lock">感兴趣：' + b.interested.map(esc).join('、') + '</span>';
+      }
+      if (b.status === 'disputed' && amISuper) {
+        h += '<button data-adm="pay">超管：支付最佳</button><button data-adm="split">对半分</button><button data-adm="refund">退发布者</button>';
+      }
+      h += '</div>';
+      if (!b.amCreator && b.status === 'open') h += '<div class="bty-reply" style="display:none"><input maxlength="300" placeholder="你的答案…"><button data-send>送出</button></div>';
+      h += '</div>';
+      return h;
+    }).join('');
+    bind();
+  }
+  function bind() {
+    listEl.querySelectorAll('.bty-card').forEach(function(card) {
+      var bid = card.dataset.bid;
+      var q = function(sel) { return card.querySelector(sel); };
+      var btn = q('[data-int]');
+      if (btn) btn.onclick = function() { post('/api/bounty/interested', { id: bid }).then(function(d) { if (d.ok) load(); else showToast(d.msg, true); }); };
+      var ab = q('[data-ansbtn]');
+      var reply = card.querySelector('.bty-reply');
+      if (ab && reply) ab.onclick = function() { reply.style.display = 'flex'; reply.querySelector('input').focus(); };
+      var send = q('[data-send]');
+      if (send) send.onclick = function() {
+        var inp = reply.querySelector('input'); var t = inp.value.trim(); if (!t) return;
+        post('/api/bounty/answer', { id: bid, text: t }).then(function(d) {
+          if (d.ok) { showToast('答案已递 🤫 仅你与发布者可看'); inp.value = ''; load(); }
+          else showToast(d.msg || '失败', true);
+        });
+      };
+      var acc = q('[data-accept]');
+      if (acc) acc.onclick = function() {
+        if (!confirm('采纳这条回答并自动支付全部赏金？')) return;
+        post('/api/bounty/accept', { id: bid, answerId: acc.dataset.accept }).then(function(d) { showToast(d.ok ? d.msg : (d.msg || '失败'), !d.ok); load(); });
+      };
+      var disp = q('[data-dispute]');
+      if (disp) disp.onclick = function() {
+        var reason = prompt('不满意的原因（可空，超管会看到全部回答）：') || '';
+        post('/api/bounty/dispute', { id: bid, answerId: disp.dataset.dispute || null, reason: reason }).then(function(d) { showToast(d.ok ? d.msg : (d.msg || '失败'), !d.ok); load(); });
+      };
+      var cn = q('[data-cancel]');
+      if (cn) cn.onclick = function() { post('/api/bounty/cancel', { id: bid }).then(function(d) { showToast(d.ok ? d.msg : (d.msg || '失败'), !d.ok); load(); }); };
+      var un = q('[data-unlock]');
+      if (un) un.onclick = function() {
+        var tip = prompt('给感兴趣的人发揭秘小费（总🍊数，平分，可填 0）：', '0');
+        if (tip === null) return;
+        post('/api/bounty/unlock', { id: bid, bound: Math.max(0, Math.floor(Number(tip) || 0)), tradeable: 0 }).then(function(d) { showToast(d.ok ? d.msg : (d.msg || '失败'), !d.ok); load(); });
+      };
+      var adm = q('[data-adm]');
+      if (adm) adm.onclick = function() {
+        var action = adm.dataset.adm, answerId = null;
+        if (action === 'pay' || action === 'split') {
+          var names = (cache.find(function(x) { return x.id === bid; }) || {}).answers || [];
+          answerId = prompt('支付哪条？编号 1-' + names.length + '：' + names.map(function(a, i) { return '\n' + (i + 1) + '. ' + a.name + '：' + a.text.slice(0, 30); }).join(''));
+          var idx = Math.floor(Number(answerId)) - 1;
+          if (!names[idx]) return showToast('没这个编号', true);
+          answerId = names[idx].id;
+        }
+        post('/api/bounty/admin-decide', { id: bid, action: action, answerId: answerId, note: '' }).then(function(d) { showToast(d.ok ? d.msg : (d.msg || '失败'), !d.ok); load(); });
+      };
+    });
+  }
+
+  toggleBtn.onclick = function() {
+    bodyEl.style.display = bodyEl.style.display === 'none' ? 'block' : 'none';
+    if (bodyEl.style.display === 'block') load();
+  };
+  document.getElementById('bty-create-btn').onclick = function() {
+    var qq = document.getElementById('bty-q').value.trim();
+    var bb = Math.floor(Number(document.getElementById('bty-bound').value) || 0);
+    var tt = Math.floor(Number(document.getElementById('bty-trade').value) || 0);
+    if (!qq) return showToast('问题不能为空', true);
+    if (bb + tt <= 0) return showToast('赏金至少 1 🍊', true);
+    if (!confirm('发布即托管：' + (bb + tt) + ' 🍊 现在从你余额扣除，满意采纳时支付给回答者；无人回答可取消退款。确认？')) return;
+    post('/api/bounty/create', { question: qq, bound: bb, tradeable: tt }).then(function(d) {
+      if (d.ok) { showToast('悬赏已发布，赏金已托管 🤝'); document.getElementById('bty-q').value = ''; load(); }
+      else showToast(d.msg || '发布失败', true);
+    });
+  };
+
+  // socket 实时更新（复用页面全局 socket）
+  function wire() {
+    if (!window.socket) return setTimeout(wire, 500);
+    window.socket.on('bounty_updated', function() { if (bodyEl.style.display !== 'none') load(); });
+    window.socket.on('bounty_answer', function(d) { showToast('🎯 你的悬赏「' + (d.question || '').slice(0, 12) + '…」有人递答案了，去情报局看看'); });
+    window.socket.on('bounty_won', function(d) { showToast('🎉 悬赏命中！「' + (d.question || '').slice(0, 12) + '…」为你赚来 ' + d.amount + ' 🍊'); });
+    window.socket.on('bounty_unlocked', function(d) { showToast('🔓 悬赏「' + (d.question || '').slice(0, 12) + '…」开放了' + (d.tip ? '，小费 +' + d.tip + ' 🍊' : '')); });
+    window.socket.on('bounty_dispute', function() { showToast('🚨 有悬赏进入争议，需要超管裁决'); });
+  }
+  wire();
 })();
 </script>
 <script>
