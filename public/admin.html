@@ -83,11 +83,25 @@
 
   <hr style="margin:20px 0; border:none; border-top:1px dashed #ccc;">
 
+  <h3 style="margin-bottom:10px; font-size:16px;">🏷️ 修改该用户昵称</h3>
+  <div style="display:flex; gap:10px;">
+    <input type="text" id="priv-new-nick" maxlength="20" placeholder="输入新昵称 (1-20字)" style="flex:1; padding:10px; border-radius:6px; border:1px solid #ccc;">
+    <button onclick="__adminRename()" style="padding:10px 20px; background:#3b82f6; color:#fff; border:none; border-radius:6px; cursor:pointer; font-weight:bold;">改昵称</button>
+  </div>
+
+  <hr style="margin:20px 0; border:none; border-top:1px dashed #ccc;">
+
   <h3 style="margin-bottom:10px; font-size:16px;">🔐 重置该用户的密码</h3>
   <div style="display:flex; gap:10px;">
     <input type="text" id="priv-new-pwd" placeholder="输入新密码 (至少3位)" style="flex:1; padding:10px; border-radius:6px; border:1px solid #ccc;">
     <button onclick="__resetPassword()" style="padding:10px 20px; background:#e74c3c; color:#fff; border:none; border-radius:6px; cursor:pointer; font-weight:bold;">重置</button>
   </div>
+
+  <hr style="margin:20px 0; border:none; border-top:1px dashed #ccc;">
+
+  <h3 style="margin-bottom:6px; font-size:16px; color:#ef4444;">⚠️ 一键删号（不可恢复）</h3>
+  <p style="font-size:12px; color:#999; margin-bottom:10px;">删除账号 + 吊销全部登录 + 踢下线 + 清除其私聊频道与余额记录；公共频道里的历史消息保留。需输入用户名二次确认。</p>
+  <button onclick="__deleteUser()" style="width:100%; padding:12px; background:#dc2626; color:#fff; border:none; border-radius:8px; cursor:pointer; font-weight:bold; font-size:15px;">🗑 删除选中账号</button>
 </div>
 
 <script>
@@ -148,6 +162,52 @@
     } catch(e) {
       alert('网络错误');
     }
+  };
+
+  // ====== [2026-12-21] 超管代改昵称 ======
+  window.__adminRename = async function() {
+    const uname = document.getElementById('priv-user-select').value;
+    const nick = document.getElementById('priv-new-nick').value.trim();
+    if (!uname) return alert('请先选择用户');
+    if (!nick || nick.length > 20) return alert('昵称需 1-20 字');
+    if (!confirm('确定把账号 ' + uname + ' 的昵称改为「' + nick + '」？')) return;
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch('/api/admin/rename', {
+        method: 'POST', headers: { 'Authorization': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetName: uname, displayName: nick })
+      });
+      const d = await res.json();
+      if (d.ok) {
+        alert('✅ 昵称已改为「' + d.displayName + '」（在线同学会实时刷新）');
+        document.getElementById('priv-new-nick').value = '';
+        window.__loadUsers();
+      } else alert('修改失败: ' + (d.msg || res.status));
+    } catch(e) { alert('网络错误'); }
+  };
+
+  // ====== [2026-12-21] 一键删号(双重确认: 输入用户名完全一致) ======
+  window.__deleteUser = async function() {
+    const uname = document.getElementById('priv-user-select').value;
+    if (!uname) return alert('请先选择用户');
+    const typed = prompt('⚠️ 不可恢复！将删除账号、吊销登录、清除其私聊与余额。\n请输入用户名「' + uname + '」以确认：');
+    if (typed === null) return;
+    if (typed.trim() !== uname) return alert('输入不一致，已取消');
+    if (!confirm('最后确认：删除 ' + uname + ' ？')) return;
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch('/api/admin/delete-user', {
+        method: 'POST', headers: { 'Authorization': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetName: uname, confirm: uname })
+      });
+      const d = await res.json();
+      if (d.ok) {
+        alert('🗑 已删除 ' + uname + '（清理私聊频道 ' + d.removedChannels + ' 个）');
+        document.getElementById('priv-new-pwd') && (document.getElementById('priv-new-pwd').value = '');
+        document.getElementById('priv-new-nick') && (document.getElementById('priv-new-nick').value = '');
+        window.__loadUsers();
+      } else alert('删除失败: ' + (d.msg || res.status));
+    } catch(e) { alert('网络错误'); }
   };
 
   window.__saveUserPrivs = async function() {

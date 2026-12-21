@@ -89,3 +89,10 @@
 - 数据：inviteCode/inviteIp/inviteRewarded/inviteRewardIps 存在 state.users[username]，随 data.json 走既有备份
 - 验证：tests/invite-code-test.js 18/18；npm test 冒烟全过 + auth 9/9（38/40）；9 个内联 script 块 node --check 全过
 - 设计取舍（待老板确认口径）：「拒绝访问」限定为拒绝【邀请途径】而非整站 403——同 NAT（校园网/家庭路由出口）下的同学正常进站不受误伤；「进入」落地为注册成功而非打开页面，避免邀请者自刷链接领橘子
+
+## 2026-12-21 新模块：总控台账户管理（改昵称 / 一键删号）
+
+- [本地AI] admin-router.js 新增 POST /api/admin/rename、POST /api/admin/delete-user（均仅超管）；reset-pwd 补"不能重置其他超管密码"闸门
+- [本地AI] 删号语义=吊销全部token+踢下线+清DM频道历史+清余额记录，公共频道消息保留；confirm 需与用户名完全一致，不可删自己/其他超管
+- [本地AI] public/admin.html 特权面板加"🏷️改昵称"与"⚠️一键删号"（prompt 输入用户名二次确认）
+- [验证] tests/admin-plus-test.js 19/19；npm test 冒烟全过+auth 9/9；提交 2026-12-21 已推 docker-trial

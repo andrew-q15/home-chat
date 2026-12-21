@@ -354,7 +354,7 @@ setupLobsterBridge(app, {
 
 // ============ 管理接口 ============
 const setupAdmin = require('./admin-router');
-setupAdmin(app, { tokens, state, getBalance, saveState, intelData, foodData, saveFood, addTradeableOrange, deductOrange });
+setupAdmin(app, { tokens, tokenTimes, state, pinnedMessages, getBalance, saveState, intelData, foodData, saveFood, addTradeableOrange, deductOrange, io, broadcastUserUpdate, broadcastChannels, kickUser, lobsterData, saveLobster });
 
 // ============ 食材交易行 ============
 const setupMarket = require('./market-router');
