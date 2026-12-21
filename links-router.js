@@ -26,6 +26,8 @@ module.exports = function setupLinks(app, ctx) {
 
   // POST /api/links - 添加链接
   app.post('/api/links', (req, res) => {
+    // P1-5 [安全热修] 原实现无需登录即可写入, 同学点开会看到任意人投放的钓鱼链接
+    if (!tokens[req.headers.authorization]) return res.status(401).json({ ok: false, msg: '未登录' });
     const body = req.body || {};
     const title = String(body.title || '').trim();
     const url = String(body.url || '').trim();
@@ -52,6 +54,8 @@ module.exports = function setupLinks(app, ctx) {
 
   // DELETE /api/links/:id - 删除链接
   app.delete('/api/links/:id', (req, res) => {
+    // P1-5 [安全热修] 删除必须登录
+    if (!tokens[req.headers.authorization]) return res.status(401).json({ ok: false, msg: '未登录' });
     const id = req.params.id;
     const idx = links.findIndex(l => l.id === id);
     if (idx === -1) {

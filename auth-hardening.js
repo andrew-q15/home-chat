@@ -66,9 +66,16 @@ const WINDOW_MS = 15 * 60 * 1000;
 const attempts = new Map(); // ip -> { n, first, lockedUntil }
 
 function clientIp(req) {
+  // P1-2 [安全热修] 原实现取 XFF 首值, 攻击者自填假 IP 即可无限爆破(实测 8 连错未被锁)。
+  // 仅当上一跳是本机 nginx 时才信任它追加的最后一跳, 否则只认 socket。
+  const sock = req.socket.remoteAddress || 'unknown';
+  const localProxy = sock === '127.0.0.1' || sock === '::1' || sock === '::ffff:127.0.0.1';
   const xf = req.headers['x-forwarded-for'];
-  if (xf) return String(xf).split(',')[0].trim();
-  return req.socket.remoteAddress || 'unknown';
+  if (localProxy && xf) {
+    const hops = String(xf).split(',').map(s => s.trim()).filter(Boolean);
+    return hops[hops.length - 1] || sock;
+  }
+  return sock;
 }
 
 function loginBlocked(req) {

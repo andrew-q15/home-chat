@@ -12,6 +12,7 @@ let pinnedMessages = {}; // { channel: [msgId1, msgId2] }
 
 const app = express();
 const server = http.createServer(app);
+const SEC = require('./sec-hardening');
 const io = new Server(server);
 
 // ============ P2P Racing Game Signaling ============
@@ -23,14 +24,15 @@ app.use(express.json({ limit: "1mb" }));
 const authHard = require('./auth-hardening');
 app.use(authHard.cookieAuthFallback);
 
-// ============ Tailscale 身份识别 ============
+// ============ Tailscale 身份识别 [安全热修: 默认关闭, 详见 sec-hardening.js] ============
+SEC.blockTailscaleLogin(app);
 app.use((req, res, next) => {
   const tsLogin = req.headers['tailscale-user-login'];
-  if (tsLogin) req.tailscaleLogin = String(tsLogin);
+  if (tsLogin && process.env.ENABLE_TS_LOGIN === '1') req.tailscaleLogin = String(tsLogin);
   next();
 });
 // ============ 超管页面访问校验 ============
-const SUPER_ADMIN_PAGES = ["/dashboard.html", "/treasury.html", "/night-ai.html"];
+const SUPER_ADMIN_PAGES = ["/dashboard.html", "/treasury.html", "/night-ai.html", "/admin.html"];
 app.get(SUPER_ADMIN_PAGES, (req, res, next) => {
   const token = req.query.token || (req.cookies && req.cookies[authHard.COOKIE_NAME]);
   if (!token) return res.status(403).send("Forbidden: 需要登录");
@@ -50,6 +52,7 @@ app.get("/loan.html", (req, res, next) => {
   if (!user || !user.isSuperAdmin) return res.status(403).send("Forbidden: 仅超级管理员可访问");
   next();
 });
+SEC.hardenStatic(app, path.join(__dirname, 'public', 'uploads'));
 app.use(express.static(path.join(__dirname, 'public'), {
   maxAge: '1d', // 缓存静态资源 1 天
   etag: true
@@ -718,7 +721,7 @@ app.post('/api/admin/revoke-sessions', (req, res) => {
   res.json({ ok: true, revoked: n, msg: `已吊销 ${target} 的 ${n} 个会话` });
 });
 
-app.post('/api/forgot-password', (req, res) => {
+app.post('/api/forgot-password', authHard.rateLimitAuth, (req, res) => {
   const { username } = req.body || {};
   if (!state.users[username]) return res.json({ ok: false, msg: '用户不存在' });
   const adminName = Object.keys(state.users).find(n => state.users[n].isSuperAdmin) || 'mac';
@@ -1797,6 +1800,9 @@ io.on('connection', (socket) => {
   socket.on('toggle_reaction', ({ messageId, emoji }) => {
     const channel = socket.data.channel;
     if (!channel || !messageId || !emoji) return;
+    const safeEmoji = SEC.reactionKeySafe(emoji);
+    if (safeEmoji === null) { console.warn('[安全] 拦截非法表情回应:', String(emoji).slice(0, 40)); return; }
+    emoji = safeEmoji;
     const list = state.histories[channel];
     const msg = list.find(m => m.id === messageId);
     if (!msg) return;
@@ -2850,8 +2856,11 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log('========================================');
   console.log(`  聊天服务跑在 http://0.0.0.0:${PORT}`);
   console.log('');
-  console.log(`  管理员口令: ${state.adminSecret}`);
-  console.log(`  超级管理员口令: ${lobsterData.superAdminSecret}`);
+  // [安全热修] 口令不再打印到 stdout: pm2 logs / journalctl 会永久留存并可能被共享
+  if (process.env.PRINT_SECRETS === '1') {
+    console.log(`  管理员口令: ${state.adminSecret}`);
+    console.log(`  超级管理员口令: ${lobsterData.superAdminSecret}`);
+  }
   console.log('  在聊天框输入 /admin <口令> 即可成为管理员');
   console.log('');
   // console.log(`  设备 API 密钥: ${config.DEVICE_API_KEY}`);
