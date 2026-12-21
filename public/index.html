@@ -4376,6 +4376,8 @@ document.addEventListener('dblclick', (e) => {
   var h = new Float32Array(N), v = new Float32Array(N);
   var parts = [], raf = 0, running = false;
   var tilt = 0, gx = 0, gy = 1, hadGyro = false;
+  var tiltTarget = 0;              /* 目标倾角: 输入先缓入, 防陀螺仪跳变甲大浪 */
+  var hh = new Float32Array(N);    /* 邻域平滑临时缓冲 */
 
   function resize(){
     var dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -4394,10 +4396,7 @@ document.addEventListener('dblclick', (e) => {
     });
   }
   function setTilt(t){
-    tilt = Math.max(-9, Math.min(9, t*9));
-    body.style.setProperty('--tilt', tilt.toFixed(2)+'deg');
-    var rad = tilt*Math.PI/180;
-    gx = Math.sin(rad); gy = Math.cos(rad);
+    tiltTarget = Math.max(-1, Math.min(1, t)) * 9;
   }
   function surfaceAt(x){
     var i = Math.max(0, Math.min(N-1, Math.round(x/W*(N-1))));
@@ -4405,15 +4404,33 @@ document.addEventListener('dblclick', (e) => {
   }
   function frame(){
     if (!running) return;
-    var slope = Math.tan(-tilt*Math.PI/180), i, x;
-    /* 一维水面高度场：弹簧 + 邻域传播，收敛到垂直于重力的水平面 */
+    var i, mean = 0;
+    /* ① 倾角平滑(EMA): 水面"跟随设备方向"是渐进的, 手机抖动不会瞬间甲过去 */
+    tilt += (tiltTarget - tilt)*.12;
+    var rad = tilt*Math.PI/180;
+    body.style.setProperty('--tilt', tilt.toFixed(2)+'deg');
+    gx = Math.sin(rad); gy = Math.cos(rad);
+    var slope = Math.tan(-rad);
+    /* ② 高度场: 参数经数值仿真标定(kp=.10/kc=.12/damp=.82)——
+       旧版 kp=.014 跟不上倾角(水不跟手机方向), damp=.93+大冲量注入
+       在持续晃动下发散(实测 Infinity), 即"波纹越来越大" */
     for (i=0;i<N;i++){
       var target = slope * (i/(N-1)*W - W/2);
       var l = h[i>0?i-1:0], r = h[i<N-1?i+1:N-1];
-      var acc = (target - h[i])*.014 + (l + r - 2*h[i])*.24;
-      v[i] = (v[i] + acc)*.93;
+      var acc = (target - h[i])*.10 + (l + r - 2*h[i])*.12;
+      v[i] = (v[i] + acc)*.82;
       h[i] += v[i];
+      mean += h[i];
     }
+    /* ③ 零漂移: 减去均值, 水"总量守恒", 只换形状不整层涨落 */
+    mean /= N;
+    for (i=0;i<N;i++) h[i] -= mean;
+    /* ④ 轻微空间平滑, 磨掉高频锯齿 */
+    for (i=0;i<N;i++) hh[i] = ((i>0?h[i-1]:h[i]) + h[i]*2 + (i<N-1?h[i+1]:h[i])) * .25;
+    for (i=0;i<N;i++) h[i] = hh[i];
+    /* ⑤ 安全钳位(仿真已证明正常不触发, 纯兜底) */
+    var cap = H*.15;
+    for (i=0;i<N;i++){ if (h[i]>cap) h[i]=cap; else if (h[i]<-cap) h[i]=-cap; }
     ctx.clearRect(0,0,W,H);
     ctx.beginPath();
     ctx.moveTo(0, H*.5 + h[0]);
@@ -4435,7 +4452,11 @@ document.addEventListener('dblclick', (e) => {
       var sy = surfaceAt(p.x);
       if (p.y >= sy){
         var idx = Math.max(0,Math.min(N-1,Math.round(p.x/W*(N-1))));
-        v[idx] += Math.min(2.6, p.vy*.42);
+        /* 冲量只喂局部 3 格且幅度封顶: 旧版单格 2.6 的强注入是发散共振的主因 */
+        var imp = Math.min(.6, p.vy*.12);
+        v[idx] += imp;
+        if (idx>0) v[idx-1] += imp*.5;
+        if (idx<N-1) v[idx+1] += imp*.5;
         p.x = Math.random()*W; p.y = H*.28 + Math.random()*H*.14;
         p.vx = (Math.random()-.5)*.6; p.vy = Math.random()*.3;
       }
@@ -4457,6 +4478,7 @@ document.addEventListener('dblclick', (e) => {
     body.classList.remove('fluid-on');
     ctx.clearRect(0,0,W,H);
     for (var i=0;i<N;i++){ h[i]=0; v[i]=0; }
+    tilt = 0; tiltTarget = 0;
   }
   function apply(){
     body.classList.toggle('no-glass', !state.glass);

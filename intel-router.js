@@ -67,14 +67,24 @@ app.post('/api/intel', async (req, res) => {
   intelCooldowns[user.id] = now;
 
   // 欠账期发灌水情报（AI < 有效阈值）：每条扣 1
+  // [2026-12-21 修复] 旧写法直改 bal.oranges, 但 getBalance 每次都强制
+  // oranges = tradeable + bound, 下次读取就把这个值覆盖回去 —— 加减全失效。
+  // 同时这里也不该绕过 deductOrange 的双轨账本。
   const _bal = getBalance(user.id);
   if (_bal.oranges < 0 && reward < INTEL_VALID_SCORE) {
-    _bal.oranges -= 1;
-    saveLobster(lobsterData);
-    console.log('[情报局] ' + username + ' 欠账期灌水，扣 1 🍊，当前 ' + _bal.oranges);
+    const owed = Math.min(1, Math.ceil(-_bal.oranges)); // 扣到 0 为止, 不制造新轨
+    if (owed > 0) {
+      _bal.oranges += owed;               // 负余额回升
+      _bal.tradeable = _bal.oranges;      // 负值存于 tradeable 单轨, 与 loan-router 口径一致
+      saveLobster(lobsterData);
+      console.log('[情报局] ' + username + ' 欠账期灌水，扣回 ' + owed + ' 🍊，当前 ' + _bal.oranges);
+    }
   }
 
-  if (reward > 0) { getBalance(user.id).oranges += reward; saveLobster(lobsterData); }
+  // [2026-12-21 修复] 奖励走 addBoundOrange(免费获得=绑定轨),
+  // 旧版 getBalance(...).oranges += reward 会在下次 getBalance 时被
+  // tradeable+bound 覆盖丢失, 这就是"情报局不能正常加橘子"的根因。
+  if (reward > 0) { addBoundOrange(user.id, reward); }
 
   // 情报局 KPI：有效情报（AI >= 4 分）计入今日配额
   if (reward >= INTEL_VALID_SCORE && intelMembers.members[user.id]) {
@@ -90,8 +100,11 @@ app.post('/api/intel', async (req, res) => {
   }
 
   const intelItem = { id: 'intel-' + crypto.randomBytes(4).toString('hex'), text: intelText, type: type || 'general', author: username, authorName: user.displayName || username, time: now, reward: reward };
+  // [2026-12-21 修复] intelData 是解构出的 const, 旧版超 100 条时直接重新赋值
+  // 抛 "Assignment to constant variable" → 发情报必 500(情报存了但奖励/响应全丢)。
+  // 改为原地截断, 同一数组引用继续被其它路由使用。
   intelData.unshift(intelItem);
-  if (intelData.length > 100) intelData = intelData.slice(0, 100);
+  if (intelData.length > 100) intelData.length = 100;
   saveIntel(intelData);
   io.emit('intel_updated', intelItem);
   res.json({ ok: true, reward: reward, intel: intelItem });

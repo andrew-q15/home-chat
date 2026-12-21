@@ -466,8 +466,33 @@ function saveState() {
   state.tokenTimes = tokenTimes;
   if (saveStateTimer) clearTimeout(saveStateTimer);
   saveStateTimer = setTimeout(() => {
-    try { fs.writeFileSync(DATA_FILE, JSON.stringify(state, null, 2)); } catch (e) { console.error('saveState error:', e); }
+    try {
+      // [2026-12-21 压缩] 紧凑序列化(去掉 null,2 缩进) + 消息空字段剪枝。
+      // 只改磁盘形态, 内存对象不变; JSON.parse 兼容旧 pretty 文件, 无需迁移。
+      const slim = { ...state, histories: _slimHistories(state.histories) };
+      fs.writeFileSync(DATA_FILE, JSON.stringify(slim));
+    } catch (e) { console.error('saveState error:', e); }
   }, 2000); // 2 秒防抖，防高频写盘
+}
+
+// 消息里值为 null/undefined/空对象 的字段(每条 ~12 个)写入时剪掉:
+// 读侧全是 m.x || 默认值 / if(m.x) 风格, 缺失与 null 等价, 安全。
+// 注意保留 0/''/false(如 duration:0 是合法值)。内存里仍带完整字段。
+function _slimMsg(m) {
+  if (!m || typeof m !== 'object') return m;
+  const o = {};
+  for (const k in m) {
+    const val = m[k];
+    if (val === null || val === undefined) continue;
+    if (typeof val === 'object' && !Array.isArray(val) && val.constructor === Object && Object.keys(val).length === 0) continue;
+    o[k] = val;
+  }
+  return o;
+}
+function _slimHistories(h) {
+  const out = {};
+  for (const ch in h) out[ch] = Array.isArray(h[ch]) ? h[ch].map(_slimMsg) : h[ch];
+  return out;
 }
 
 function ensureChannel(channel) {

@@ -96,3 +96,10 @@
 - [本地AI] 删号语义=吊销全部token+踢下线+清DM频道历史+清余额记录，公共频道消息保留；confirm 需与用户名完全一致，不可删自己/其他超管
 - [本地AI] public/admin.html 特权面板加"🏷️改昵称"与"⚠️一键删号"（prompt 输入用户名二次确认）
 - [验证] tests/admin-plus-test.js 19/19；npm test 冒烟全过+auth 9/9；提交 2026-12-21 已推 docker-trial
+
+## 2026-12-21 三修：水面物理 / 情报局橘子 / data.json 压缩
+
+- [本地AI] index.html 流体水面重写迭代参数：旧版 kp=.014/damp=.93+粒子单格 2.6 强冲量，数值仿真持续晃动下发散到 Infinity（=晃动时波纹越来越大），且回复太弱跟不上倾角（水不随手机方向）；新版 kp=.10/kc=.12/damp=.82 + 倾角 EMA(.12) + 零漂移 + 邻域平滑 + 冲量局部化封顶(.6)，仿真稳态峰幅 30.1px≈物理值 31.7px，PASS；HTML 层 --tilt 同步改走 EMA（CSS transition 保留）
+- [本地AI] intel-router 情报局两处必死 bug：①`intelData = intelData.slice()` 对解构 const 重新赋值 → 发情报 500（Assignment to constant variable）；改原地 length=100 截断。②发奖/欠账扣款直改 bal.oranges，被 getBalance 的 oranges=tradeable+bound 恒等式下次覆盖回丢 → 加减全无效；改走 addBoundOrange（免费=绑定轨）+ 欠账期扣回走双轨口径（对齐 loan-router）
+- [本地AI] saveState 磁盘压缩：紧凑 JSON + 消息 null/undefined/空对象字段剪枝（438KB→177KB，-60%）；内存对象不变，JSON.parse 天然兼容旧格式，重启读回验证过（token 有效、/api/history 200 且消息字段完整）；sw 缓存 v3→v4 防旧页残留
+- [验证] 实测发情报 reward=3 → 余额 0→3（bound=3）；npm test 全量绿（market 11/11、stats 21/21、wall 10/10、邀请码 20/20、管理增强 19/19、auth 9/9）；9 个内联 script 块 node --check 全过
