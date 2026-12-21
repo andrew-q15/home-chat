@@ -80,3 +80,12 @@
 - CONTRIBUTING.md 同步禁止 delete 并说明空窗后果
 - 待查：https-proxy 空错误打印的是空字段（需补 err.code / req.url）；backup 3:00:14 与 3:00:44 双份产物是否双触发
 - 按老板指令：夜间 AI 整块略过，未改动
+## 2026-12-21 新模块：邀请码（跨网拉新送橘子）
+
+- invite-code-router.js：登录用户 GET /api/invite-code 懒生成专属 8hex 邀请码并返回分享链接（/?inv=xxx，首次领取时记录邀请者 IP 作为"同网"基线）
+- 规则：跨网访客经邀请链接【注册成功】→ 邀请者 +100 非绑定🍊；与邀请者同 IP 走邀请途径（/api/invite/check 或带 inviteCode 注册）→ 403 拒绝；同网但不带邀请码的正常注册/登录不受影响
+- 防刷：按访客 IP 去重（同网第二人不重复计奖）、每人上限 INVITE_MAX=10 次、额度 INVITE_REWARD=100 可配；访客 IP 用 SEC.clientIpTrusted（仅本机 nginx 覆写的 X-Real-IP 可信，直连时取 socket 真实 IP），XFF/X-Real-IP 伪造刷奖励不可行
+- 前端 index.html：侧栏"实用工具"新增 🎁 邀请同学按钮（clipboard 复制，非安全上下文退化 prompt）；?inv= 解析存 sessionStorage，预检 403 则 toast 提示并丢弃、通过后自动切注册界面，注册响应回显奖励结算结果
+- 数据：inviteCode/inviteIp/inviteRewarded/inviteRewardIps 存在 state.users[username]，随 data.json 走既有备份
+- 验证：tests/invite-code-test.js 18/18；npm test 冒烟全过 + auth 9/9（38/40）；9 个内联 script 块 node --check 全过
+- 设计取舍（待老板确认口径）：「拒绝访问」限定为拒绝【邀请途径】而非整站 403——同 NAT（校园网/家庭路由出口）下的同学正常进站不受误伤；「进入」落地为注册成功而非打开页面，避免邀请者自刷链接领橘子

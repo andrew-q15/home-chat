@@ -384,6 +384,13 @@ setupRadar(io, {
 const setupEventsRouter = require('./events-router');
 setupEventsRouter(app, { tokens, state, getBalance, saveLobster, lobsterData, saveState, io, pushMessage, deductOrange });
 
+// ============ 邀请码（跨网拉新送橘子） ============
+const setupInviteCodes = require('./invite-code-router');
+const inviteCodeRouter = setupInviteCodes(app, {
+  tokens, state, saveState, addTradeableOrange,
+  clientIp: SEC.clientIpTrusted, // 可信 IP：仅本机 nginx 覆写的 X-Real-IP，防 XFF 伪造刷奖励
+});
+
 // ============ 龙虾技能中心 ============
 const setupSkillRouter = require('./skill-router');
 setupSkillRouter(app, {
@@ -592,10 +599,18 @@ function verifyPassword(password, user) {
 
 // ============ HTTP ============
 app.post('/api/register', authHard.rateLimitAuth, (req, res) => {
-  const { username, password } = req.body || {};
+  const { username, password, inviteCode } = req.body || {};
   if (!username || !password) return res.json({ ok: false, msg: '用户名和密码不能为空' });
   if (username.length > 20 || password.length < 6) return res.json({ ok: false, msg: '用户名最多 20 字，密码至少 6 位' });
   if (state.users[username]) return res.json({ ok: false, msg: '用户名已存在' });
+
+  // 邀请途径拦截：非法码=无邀请；同网(含伪造不了的可信 IP)=403 拒绕
+  let inviter = null;
+  if (inviteCode) {
+    const ic = inviteCodeRouter.precheck(String(inviteCode).trim(), SEC.clientIpTrusted(req));
+    if (ic.status !== 200) return res.status(ic.status).json({ ok: false, msg: ic.msg });
+    inviter = ic.inviter;
+  }
 
   const salt = crypto.randomBytes(16).toString('hex');
   state.users[username] = {
@@ -617,7 +632,15 @@ app.post('/api/register', authHard.rateLimitAuth, (req, res) => {
   tokenTimes[token] = Date.now();
   saveState();
   authHard.setTokenCookie(res, token);
-  res.json({ ok: true, token, username, isAdmin: false });
+  // 经邀请链接注册成功 → 结算邀请奖励（同网去重/上限在路由内）
+  let inviteReward = 0, inviteMsg = null;
+  if (inviter) {
+    const r = inviteCodeRouter.onRegistered(inviter, SEC.clientIpTrusted(req));
+    if (r.rewarded > 0) inviteMsg = '邀请成功，' + inviter + ' 获得 ' + r.rewarded + ' 🍊';
+    else inviteMsg = r.reason;
+    inviteReward = r.rewarded;
+  }
+  res.json({ ok: true, token, username, isAdmin: false, inviteReward, inviteMsg });
 });
 
 app.post('/api/login', authHard.rateLimitAuth, (req, res) => {

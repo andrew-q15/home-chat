@@ -966,6 +966,7 @@ body *, body *::before, body *::after {
             <button id="zodiac-btn" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🎊 十二生肖跳舞</button>
             <button id="links-btn" onclick="window.location.href='/links.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🔗 网址分享</button>
             <button id="kitchen-btn" onclick="window.location.href='/kitchen.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">👨‍🍳 赛博厨房</button>
+            <button id="invite-code-btn" onclick="copyInviteLink()" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🎁 邀请同学（送100🍊）</button>
   <a href="/snacks.html" style="padding:6px 12px; text-decoration:none; font-size:.85em">零食柜</a>
             <button id="checkin-btn" onclick="doCheckin()" style="width:100%; margin-bottom:8px; padding:8px; border-radius:6px; cursor:pointer; font-weight:bold">📅 每日签到</button>
             <a href="/orange-chat-host.apk" download style="display:block; width:100%; margin-top:8px; padding:8px; border-radius:6px; text-align:center; text-decoration:none; font-size:13px; font-weight:bold">📱 下载安卓客户端</a>
@@ -1033,6 +1034,27 @@ body *, body *::before, body *::after {
           }
         }).catch(e=>alert('网络错误'));
     }
+
+    // ============ 邀请码：复制专属邀请网址 ============
+    window.copyInviteLink = async function () {
+      try {
+        const tk = localStorage.getItem('token');
+        if (!tk) return (window.toast ? window.toast('请先登录', 2500) : alert('请先登录'));
+        const r = await fetch('/api/invite-code', { headers: { 'Authorization': tk } });
+        const d = await r.json();
+        if (!d.ok) return (window.toast ? window.toast(d.msg || '获取邀请链接失败', 2500) : alert(d.msg || '获取失败'));
+        let copied = false;
+        try { await navigator.clipboard.writeText(d.url); copied = true; } catch (e) { /* 非安全上下文无 clipboard API, 退化为弹窗手动复制 */ }
+        if (copied) {
+          const tip = '🎁 邀请链接已复制！对方经链接注册后你 +' + d.amount + '🍊（已 ' + d.rewarded + '/' + d.max + '）';
+          window.toast ? window.toast(tip, 5000) : alert(tip);
+        } else {
+          prompt('复制你的专属邀请网址：', d.url);
+        }
+      } catch (e) {
+        window.toast ? window.toast('网络错误', 2500) : alert('网络错误');
+      }
+    };
     (function(){
       var now = new Date();
       var y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate();
@@ -1261,6 +1283,35 @@ document.addEventListener('dblclick', (e) => {
   let socket = null;
   let isRegisterMode = false;
 
+  // ============ 邀请码：解析 URL ?inv=xxx（同网拒绝/奖励由后端结算）============
+  let pendingInvite = '';
+  try {
+    pendingInvite = new URLSearchParams(location.search).get('inv') || sessionStorage.getItem('pendingInvite') || '';
+    if (pendingInvite && !/^[a-f0-9]{8}$/.test(pendingInvite)) pendingInvite = '';
+    if (pendingInvite) sessionStorage.setItem('pendingInvite', pendingInvite);
+  } catch (e) { pendingInvite = ''; }
+  // 带邀请码打开时预检：同网则后端 403，前端提示并丢弃该邀请（不影响本人正常登录/注册）
+  if (pendingInvite) {
+    fetch('/api/invite/check?code=' + encodeURIComponent(pendingInvite))
+      .then(r => r.json()).then(d => {
+        if (!d.ok) {
+          pendingInvite = ''; sessionStorage.removeItem('pendingInvite');
+          window.toast && window.toast('🚫 ' + (d.msg || '邀请无效'), 4500);
+        } else {
+          // 预检通过：切到注册页（回调为异步，此处 const 已初始化）
+          isRegisterMode = true;
+          try {
+            authTitle.textContent = '注册';
+            authSubmit.textContent = '注册';
+            switchText.textContent = '已有账号？';
+            switchLink.textContent = '登录';
+            authMsg.textContent = '👋 你正在通过 ' + d.invitedBy + ' 的邀请加入，注册后 TA 获得 ' + d.amount + '🍊';
+          } catch (e) { /* 防御：元素缺失不影响主流程 */ }
+          window.toast && window.toast('👋 来自 ' + d.invitedBy + ' 的邀请，注册后 TA 获得 ' + d.amount + '🍊', 5000);
+        }
+      }).catch(() => {});
+  }
+
   const authScreen = document.getElementById('auth-screen');
   const chatScreen = document.getElementById('chat-screen');
   const authTitle = document.getElementById('auth-title');
@@ -1297,13 +1348,22 @@ document.addEventListener('dblclick', (e) => {
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify(isRegisterMode && pendingInvite ? { username, password, inviteCode: pendingInvite } : { username, password }),
       });
       const data = await res.json();
       if (!data.ok) { authMsg.textContent = data.msg || '失败'; return; }
       token = data.token;
       myName = data.username;
       localStorage.setItem('token', token);
+      // 邀请奖励结算反馈（仅注册途径带邀请码时）
+      if (isRegisterMode && pendingInvite) {
+        const code = pendingInvite;
+        pendingInvite = ''; try { sessionStorage.removeItem('pendingInvite'); } catch (e) {}
+        try { history.replaceState(null, '', location.pathname); } catch (e) {}
+        if (data.inviteReward > 0) setTimeout(function(){ window.toast && window.toast('🎉 邀请成功！已给邀请人 +' + data.inviteReward + '🍊', 4500); }, 900);
+        else if (data.inviteMsg) setTimeout(function(){ window.toast && window.toast('邀请未计入：' + data.inviteMsg, 4500); }, 900);
+        void code;
+      }
       enterChat();
     } catch (err) {
       authMsg.textContent = '网络错误';
