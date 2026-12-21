@@ -22,8 +22,19 @@ function req(path, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 const J = (r) => { try { return JSON.parse(r.body); } catch { return {}; } };
-// 模拟指定网络访客：直连 node 时 clientIpTrusted 会读 X-Real-IP（等同生产 nginx 覆写后的效果）
-const asNet = (ip) => ({ 'X-Real-IP': ip });
+// 代理信任密钥: 若实例启用了 PROXY_SHARED_SECRET(会从同目录 .env 载入),
+// 测试请求必须带上同值头才能模拟 nginx 覆写的可信 X-Real-IP。
+let PROXY_SECRET = process.env.PROXY_SHARED_SECRET || '';
+if (!PROXY_SECRET) {
+  try {
+    const m = require('fs').readFileSync('.env', 'utf8').match(/^PROXY_SHARED_SECRET=(.*)$/m);
+    if (m) PROXY_SECRET = m[1].trim();
+  } catch (e) { /* 无 .env 则不启用 */ }
+}
+// 模拟指定网络访客：可信 X-Real-IP（等同生产 nginx 强制覆写后的效果）
+const asNet = (ip) => PROXY_SECRET
+  ? { 'X-Real-IP': ip, 'X-Proxy-Secret': PROXY_SECRET }
+  : { 'X-Real-IP': ip };
 
 (async () => {
   let pass = 0, fail = 0;
@@ -82,6 +93,17 @@ const asNet = (ip) => ({ 'X-Real-IP': ip });
   t('伪造邀请码 404 拒绝', r.status === 404 && J(r).ok === false);
   r = await req('/api/register', { method: 'POST', body: { username: 'noinv' + rnd().slice(0, 4), password: P } });
   t('不带邀请码正常注册不受影响', J(r).ok === true);
+
+  // 6b) 代理密钥防伪: 启用 PROXY_SHARED_SECRET 时, 不带密钥的伪造
+  //     X-Real-IP 应被作废回退 socket(同网 403); 未启用则此用例跳过
+  if (PROXY_SECRET) {
+    r = await req('/api/register', { method: 'POST', headers: { 'X-Real-IP': '6.6.6.6' }, body: { username: 'spoof' + rnd().slice(0, 4), password: P, inviteCode: code } });
+    t('无密钥伪造 X-Real-IP 被作废(同网 403)', r.status === 403);
+    r = await req('/api/register', { method: 'POST', headers: { 'X-Real-IP': '6.6.6.6', 'X-Proxy-Secret': 'wrong-secret' }, body: { username: 'spoof' + rnd().slice(0, 4), password: P, inviteCode: code } });
+    t('错误密钥同样不信任(403)', r.status === 403);
+  } else {
+    console.log('ℹ️ 未启用 PROXY_SHARED_SECRET, 跳过防伪用例');
+  }
 
   // 7) 幂等：重复取码返回同一 code
   r = await req('/api/invite-code', { headers: { Authorization: invTk } });

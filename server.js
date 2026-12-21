@@ -13,6 +13,7 @@ let pinnedMessages = {}; // { channel: [msgId1, msgId2] }
 const app = express();
 const server = http.createServer(app);
 const SEC = require('./sec-hardening');
+SEC.sanitizeUpstreamHeaders(app); // 启用 PROXY_SHARED_SECRET 后: 无密钥的伪造 X-Real-IP 一律作废
 const io = new Server(server);
 
 // ============ P2P Racing Game Signaling ============

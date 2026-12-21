@@ -11,7 +11,7 @@ const crypto = require('crypto');
 function clientIpTrusted(req) {
   const sock = req.socket.remoteAddress || '';
   const isLocalProxy = sock === '127.0.0.1' || sock === '::1' || sock === '::ffff:127.0.0.1';
-  if (!isLocalProxy) return sock; // 非可信代理: 只认 socket, 忽略一切伪造头
+  if (!isLocalProxy || !proxyTrusted(req)) return sock; // 非可信代理: 只认 socket, 忽略一切伪造头
   // 经本机 nginx: X-Real-IP 由 nginx 强制覆写(proxy_set_header X-Real-IP $remote_addr),
   // 客户端无法透过 nginx 伪造它; 直连 3000 时若攻击者自带该头, 仍会被 socket 层兜住。
   const xr = req.headers['x-real-ip'];
@@ -25,6 +25,32 @@ function clientIpTrusted(req) {
     return hops[hops.length - 1] || sock;
   }
   return sock;
+}
+
+// ---- 1b) 代理来源验证（共享密钥）----
+// 根本问题: node 收到源地址=127.0.0.1 的请求时, 无法区分它是
+//   a) nginx 反代(头部可信) 还是 b) 任意本机进程/直连 3000 的攻击者
+//      (头部可伪造)。https-proxy(xfwd:true) 只追加 XFF 不覆写
+//   X-Real-IP, 客户端自填的 X-Real-IP 会原样透传, 就属于这种情况。
+// 方案: nginx 加一行 proxy_set_header X-Proxy-Secret <密钥>, node 的
+//   .env 配同一个 INVITE/限流才信任代理头; 无密钥则只认 socket。
+//   未配置密钥时行为退回"信任回环头"(兼容现有部署), 推荐上线时配齐。
+function proxyTrusted(req) {
+  const secret = process.env.PROXY_SHARED_SECRET || '';
+  if (!secret) return true; // 未启用: 维持旧语义(本机 nginx 可信)
+  return String(req.headers['x-proxy-secret'] || '') === secret;
+}
+
+// ---- 1c) 启动时删除不可信来源的 X-Real-IP ----
+// 仅在启用共享密钥时生效: 无密钥头的请求(直连/经 https-proxy)
+// 携带的 X-Real-IP 一律作废, 回退 socket 地址。
+// 必须在路由取 IP 之前执行, 故在 server.js 中紧跟 SEC 引入后 app.use。
+function sanitizeUpstreamHeaders(app) {
+  if (!process.env.PROXY_SHARED_SECRET) return; // 未启用则不动作(避免误删 nginx 合法头!)
+  app.use((req, res, next) => {
+    if (!proxyTrusted(req)) delete req.headers['x-real-ip'];
+    next();
+  });
 }
 
 // ---- 2) Tailscale 免密登录彻底封死 (本次 P0 根因) ----
@@ -171,6 +197,8 @@ async function assertSafeUrlAsync(raw) {
 
 module.exports = {
   clientIpTrusted,
+  proxyTrusted,
+  sanitizeUpstreamHeaders,
   blockTailscaleLogin,
   reactionKeySafe,
   hardenStatic,
