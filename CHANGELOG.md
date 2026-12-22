@@ -112,3 +112,17 @@
 - [本地AI] public/speed-duel.html：大色块状态机（红=别按 / 绿=抢）、双血条+重伤标记、反应毫秒回显、震动反馈、战绩榜、双方确认再来一局；侧栏"游戏大厅"加 ⚡ 入口
 - [数据] speed-duel.json（战绩）已加入 .gitignore；顺带补漏 bounties.json（此前悬赏数据文件竟然没进 ignore，有入库风险）
 - [验证] tests/speed-duel-test.js 22/22（含 5 类反作弊与伤害节奏 5×1血→6×2血）；全量 npm test 绿（market 11/11 stats 21/21 wall 10/10 邀请码 20/20 管理 19/19 auth 9/9）
+
+## 2026-12-22 新模块：粉笔盒 + 防闪退 + 全站返回主页按钮
+
+- [本地AI] chalk-router.js：刮粉笔（每下 0.1g，服务端结算，最小间隔 CHALK_STROKE_MS + 每小时 30g / 每日 120g 上限）→ 10g 换 10🍊（可选，零头可留着）→ 选在线同学泼粉笔，1g=1 秒失明
+- [本地AI] 失明为服务端裁决：包 io.emit/io.to 过滤消息类事件 + 包 socket.emit 拦 history 回放 + /api/history、/api/search 返回脱敏内容；单次封顶 10 秒、每人每日 60 秒、同一目标冷却 60 秒、不可泼自己/管理员/超管/离线者（防霸凌）
+- [本地AI] public/chalk.html：黑板+尺子刮擦交互（按住来回拖，累计位移出灰）、存量/今日/已泼三卡、兑换区、在线目标下拉、toast 与操作日志
+- [本地AI] 防闪退（手机端"老是闪退"，实测本机 pm2 chat 历史 4642 次重启全为旧副本 SyntaxError，属部署问题；页面侧真因是内存压力）：
+  * 消息 DOM 封顶（超 300 裁到 240，双阈值防抖；仅在用户位于底部时裁，翻页中不动；老消息靠 before= 分页可随时取回，jumpTo 有降级提示）
+  * 头像/图片消息加 loading=lazy + decoding=async（此前整屏图片一次性解码）
+  * visibilitychange 时暂停流体 rAF，回前台恢复（后台继续跑 canvas 是 iOS jetsam 常见诱因）
+  * 新增 POST /api/client-error + 前端全局 error/unhandledrejection 捕获，落 [前端错误] 日志；限长 300 字、每分钟 120 条、丢弃爬虫 UA、拒绝 sendBeacon（避免把 token 拼进 URL 落访问日志）；alive_probe 标记正常退出，异常缺失时上报 killed-suspect
+- [本地AI] 返回主页按钮补齐 14 页（其余 45 页原本已有）：有 header 的插进 header（auction/dashboard/garden/loan/treasury/vision），无 header 的用右上浮标（board/fps/gun-codes/links/screen-share/snacks/sonar/writing）；zodiac 原就有返回按钮，扫描口径修正后排除
+- [验证] tests/chalk-test.js 27/27（含失明期间收不到广播/history 脱敏/搜索脱敏/到点自动恢复/狂点限流/冷却/权限面）；全量 npm test 绿（market 11/11 stats 21/21 wall 10/10 邀请码 20/20 管理 19/19 拼手速 22/22 auth 9/9）；9 个内联 script 块 node --check 全过；页面 6 个路由 200 实测
+- [待办] 粉笔/失明属于游戏规则，改过包的手机仍能抓到原文（服务端只保证正常客户端不可见）；若要硬隔离需按用户拆房间

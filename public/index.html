@@ -929,6 +929,7 @@ body *, body *::before, body *::after {
             <button id="orange-rain-btn" onclick="__triggerRain()" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🍊 天降橘子雨</button>
             <button id="stickman-btn" onclick="window.location.href='/stickman.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🔥 火柴人大战</button>
             <button id="speed-duel-btn" onclick="window.location.href='/speed-duel.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">⚡ 拼手速对决 (1v1)</button>
+            <button id="chalk-btn" onclick="window.location.href='/chalk.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🖍 粉笔盒（刮/泼）</button>
             <button id="garden-btn" onclick="window.location.href='/garden.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🌱 我的菜园</button>
             <button id="fishing-btn" onclick="window.location.href='/fishing.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🎣 赛博捞鱼场</button>
             <button id="lottery-btn" onclick="window.location.href='/lottery.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🎰 橘子抽奖机</button>
@@ -1578,6 +1579,34 @@ document.addEventListener('dblclick', (e) => {
   function isNearBottom() {
     return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140;
   }
+
+  // [2026-12-22 防闪退] 消息 DOM 无上限增长是手机端闪退主因: 长时间挂在群里,
+  // 节点(含头像/图片/气泡)累积到数千个, iOS Safari 内存超限会直接杀掉标签页。
+  // 裁掉最老的节点是安全的: /api/history 支持 before=<最早消息id> 分页,
+  // 点"加载更早的消息"可随时取回; jumpTo 找不到时也有文字降级提示。
+  // 双阈值防抖(超过 300 才裁到 240), 且只在用户位于底部时裁 —— 正在往上翻
+  // 旧消息时绝不删, 免得把刚 loadMore 出来的内容抹掉。
+  var MSG_DOM_TRIGGER = 300, MSG_DOM_FLOOR = 240;
+  function trimMessages() {
+    try {
+      if (!isNearBottom()) return;
+      var msgs = messagesEl.querySelectorAll('.msg');
+      if (msgs.length <= MSG_DOM_TRIGGER) return;
+      var cut = msgs.length - MSG_DOM_FLOOR;
+      for (var i = 0; i < cut; i++) { if (msgs[i] && msgs[i].parentNode) msgs[i].parentNode.removeChild(msgs[i]); }
+      // 清掉因裁剪而悬空的前导日期分隔(第一条消息之前的)
+      var kids = messagesEl.children;
+      while (kids.length > 1 && kids[0] && kids[0].id !== 'load-more-btn' && kids[0].classList.contains('day-divider')) {
+        messagesEl.removeChild(kids[0]);
+      }
+      var first = messagesEl.querySelector('.day-divider');
+      while (first && first.previousElementSibling && first.previousElementSibling.id !== 'load-more-btn'
+             && !first.previousElementSibling.classList.contains('msg')) {
+        messagesEl.removeChild(first.previousElementSibling);
+        first = messagesEl.querySelector('.day-divider');
+      }
+    } catch (e) { /* 裁剪失败不影响聊天 */ }
+  }
   function scrollToBottom(smooth) {
     pendingNewCount = 0; updatePill();
     messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
@@ -1919,6 +1948,7 @@ document.addEventListener('dblclick', (e) => {
       try { list.forEach(m => renderMsg(m, false)); }
       finally { liveLoadBatch = false; }
       scrollToBottom(false);
+      trimMessages(); // 首屏只留最近一段, 老消息点"加载更早"取
     });
     socket.on('history_more', ({ hasMore }) => {
       historyHasMore = hasMore;
@@ -2140,7 +2170,7 @@ document.addEventListener('dblclick', (e) => {
     const displayName = sender.displayName || m.name;
     const avatarUrl = sender.avatar;
     const avatarHtml = avatarUrl
-      ? '<img class="avatar" src="' + escapeAttr(avatarUrl) + '">'
+      ? '<img class="avatar" loading="lazy" decoding="async" src="' + escapeAttr(avatarUrl) + '">'
       : '<div class="avatar">' + escapeHtml((displayName || '?').slice(0, 1)) + '</div>';
 
     let body = '';
@@ -2201,7 +2231,7 @@ document.addEventListener('dblclick', (e) => {
         body = '<span class="dice-text">🎲 掷出了 <b>' + result + '</b>（' + sides + ' 面）</span>';
       }
     } else if (m.type === 'image' && m.url) {
-      body = '<div class="img-wrap" style="position:relative;display:inline-block"><img src="' + escapeAttr(m.url) + '" onclick="openLightbox(\'' + escapeAttr(m.url) + '\')"><button class="collect-btn" style="display:none;position:absolute;top:4px;right:4px;background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer" onclick="collectSticker(event, \'' + escapeAttr(m.url) + '\')">收藏</button></div>';
+      body = '<div class="img-wrap" style="position:relative;display:inline-block"><img loading="lazy" decoding="async" src="' + escapeAttr(m.url) + '" onclick="openLightbox(\'' + escapeAttr(m.url) + '\')"><button class="collect-btn" style="display:none;position:absolute;top:4px;right:4px;background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer" onclick="collectSticker(event, \'' + escapeAttr(m.url) + '\')">收藏</button></div>';
     } else if (m.type === 'audio' && m.url) {
       var dur = m.duration ? ' <span class="file-size">(' + Math.round(m.duration) + 's)</span>' : '';
       body = '<div class="audio-msg"><span class="audio-icon">🎤</span>' + dur + '<audio controls src="' + escapeAttr(m.url) + '" preload="none"></audio></div>';
@@ -2254,6 +2284,11 @@ document.addEventListener('dblclick', (e) => {
 
     div.innerHTML = avatarHtml + '<div class="bubble">' + fwdHtml + quoteHtml + '<span class="name">' + escapeHtml(displayName) + '</span>' + body + '<span class="time">' + t + '</span>' + recallBtn + replyBtn + reactBtn + pinBtn + fwdBtn + tipBtn + tipsHtml + reactionsHtml + '</div>';
 
+    // [2026-12-22] 图片懒加载: iOS Safari 一次性解码整屏大图会直接把标签页杀掉(闪退)
+    if (!m.lazy && m.type === 'image' && div.querySelector) {
+      var im = div.querySelector('img:not(.avatar)');
+      if (im && !im.getAttribute('loading')) { im.setAttribute('loading', 'lazy'); im.setAttribute('decoding', 'async'); }
+    }
     if (prepend) {
       var anchor = document.getElementById('load-more-btn');
       if (anchor) anchor.insertAdjacentElement('afterend', div);
@@ -2265,6 +2300,7 @@ document.addEventListener('dblclick', (e) => {
         messagesEl.appendChild(div);
         if (stick) scrollToBottom(false);
         else if (m.name !== myName) { pendingNewCount++; updatePill(); }
+        trimMessages();
       } else {
         messagesEl.appendChild(div);
       }
@@ -3826,6 +3862,54 @@ document.addEventListener('dblclick', (e) => {
   })();
 
   } catch (e) { console.error('启动报错:', e); }
+  // [2026-12-22] 全局错误捕获: 手机端"闪退"往往没有留任何日志。这里把错误
+  // 存进 localStorage 并上报服务端(进 pm2 logs), 下次发生就能定位而不是猜。
+  (function () {
+    var sent = 0;
+    function report(kind, msg, extra) {
+      try {
+        var line = '[' + kind + '] ' + String(msg || '').slice(0, 300) + (extra ? ' @' + String(extra).slice(0, 160) : '');
+        var buf = JSON.parse(localStorage.getItem('js_err') || '[]');
+        buf.push({ t: Date.now(), m: line });
+        localStorage.setItem('js_err', JSON.stringify(buf.slice(-20)));
+        if (sent++ > 8) return;                 // 单次会话最多报 8 条, 防刷屏
+        var tk = localStorage.getItem('token');
+        var body = JSON.stringify({ kind: kind, msg: line, ua: navigator.userAgent.slice(0, 160) });
+        // 不用 sendBeacon: 它带不了 Header, 只能把 token 拼进 URL, 等于把凭证写进访问日志
+        try {
+          fetch('/api/client-error', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: tk || '' },
+            body: body, keepalive: true,
+          }).catch(function () {});
+        } catch (e) {}
+      } catch (e) {}
+    }
+    window.addEventListener('error', function (e) {
+      report('error', e.message, e.filename + ':' + (e.lineno || 0));
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      var r = e.reason;
+      report('reject', (r && r.message) || String(r), location.pathname);
+    });
+    // iOS 被系统回收(jetsam)时 error/reject 回调都不会触发, 只能事后推断:
+    // 本次加载先写 "running" 标记, 页面正常隐藏/关闭时改 "clean";
+    // 下次进同一页面若标记仍是 running → 上次没走清理流程 = 疑似被杀。
+    try {
+      var K = 'alive_probe', LIM = 10 * 60 * 1000;
+      var prev = JSON.parse(localStorage.getItem(K) || 'null');
+      if (prev && prev.url === location.pathname && prev.state === 'running' && (Date.now() - prev.t) < LIM) {
+        report('killed-suspect', '上次会话未正常退出(疑似被系统回收), 间隔 ' + Math.round((Date.now() - prev.t) / 1000) + 's', prev.url);
+      }
+      localStorage.setItem(K, JSON.stringify({ url: location.pathname, state: 'running', t: Date.now() }));
+      var markClean = function () {
+        try { localStorage.setItem(K, JSON.stringify({ url: location.pathname, state: 'clean', t: Date.now() })); } catch (e) {}
+      };
+      window.addEventListener('pagehide', markClean);
+      document.addEventListener('visibilitychange', function () { if (document.hidden) markClean(); });
+    } catch (e) {}
+    window.__jsErr = function () { try { return JSON.parse(localStorage.getItem('js_err') || '[]'); } catch (e) { return []; } };
+  })();
   checkAuth(); // [橘域网修复] 移出 try，任一功能异常都不再阻断聊天室启动
 
 </script>
@@ -4528,6 +4612,16 @@ document.addEventListener('dblclick', (e) => {
     setTilt((e.clientX/window.innerWidth - .5)*1.6);
   }, {passive:true});
   window.addEventListener('resize', function(){ if (running) resize(); }, {passive:true});
+
+    /* [2026-12-22 防闪退] 页面切到后台就停 rAF: 手机锁屏/切 App 时浏览器仍在
+       跑 canvas 动画与合成, 是 iOS 回收内存(表现为闪退)的常见诱因 */
+    document.addEventListener('visibilitychange', function(){
+      if (document.hidden) {
+        if (running) { cancelAnimationFrame(raf); running = false; }
+      } else if (state.fluid && state.water) {
+        if (!running) { running = true; resize(); raf = requestAnimationFrame(frame); }
+      }
+    });
 
   /* ---------- 按钮与面板 ---------- */
   var fb = $('fluid-btn');

@@ -426,6 +426,14 @@ setupLobsterRunner(app, {
   config,
 });
 let nameToSockets = {};
+
+// ============ 粉笔（刮粉笔/兑换/泼粉笔致盲） ============
+// 必须挂在这里: ① nameToSockets 已声明; ② 早于 /api/history 路由注册(脱敏中间件要先跑)
+const setupChalk = require('./chalk-router');
+const chalk = setupChalk(app, io, {
+  tokens, state, getBalance, saveLobster, lobsterData, nameToSockets,
+});
+
 let userMsgCounts = {};
 let isChecking = false;
 
@@ -772,6 +780,25 @@ app.post('/api/admin/revoke-sessions', (req, res) => {
   const n = authHard.revokeUserSessions({ tokens, tokenTimes, state, saveState }, target);
   try { if (typeof kickUser === 'function') kickUser(target); } catch (e) { /* 未在线 */ }
   res.json({ ok: true, revoked: n, msg: `已吊销 ${target} 的 ${n} 个会话` });
+});
+
+// ============ [2026-12-22] 前端错误回收 ============
+// 手机端"闪退"抓不到现场, 这里把浏览器侧 error/rejection/疑似被杀记进日志。
+// 限频 + 截断 + 忽略搜索引擎爬虫, 防止被当成刷日志的入口。
+let clientErrBudget = { window: Math.floor(Date.now() / 60000), n: 0 };
+app.post('/api/client-error', (req, res) => {
+  const mine = Math.floor(Date.now() / 60000);
+  if (clientErrBudget.window !== mine) { clientErrBudget = { window: mine, n: 0 }; }
+  clientErrBudget.n++;
+  if (clientErrBudget.n > 120) return res.json({ ok: true }); // 全站每分钟最多 120 条
+  const b = req.body || {};
+  const ua = String(b.ua || req.headers['user-agent'] || '').slice(0, 160);
+  if (/bot|spider|crawl/i.test(ua)) return res.json({ ok: true });
+  const who = tokens[req.headers.authorization] || (req.query && req.query.token && tokens[req.query.token]) || '未登录';
+  const kind = String(b.kind || 'err').replace(/[^a-z-]/gi, '').slice(0, 24);
+  const msg = String(b.msg || '').replace(/[\r\n]+/g, ' ').slice(0, 300);
+  console.log('[前端错误] ' + who + ' | ' + kind + ' | ' + msg + ' | ' + ua);
+  res.json({ ok: true });
 });
 
 app.post('/api/forgot-password', authHard.rateLimitAuth, (req, res) => {

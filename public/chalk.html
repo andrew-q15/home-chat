@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>🖍 粉笔盒 · 橘域网</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { font-family:-apple-system,"PingFang SC",sans-serif; background:#10151c; color:#e8eef5; min-height:100vh; padding-bottom:40px; }
+  .top { display:flex; align-items:center; justify-content:space-between; padding:12px 14px; }
+  .top a { color:#8fa3b8; text-decoration:none; font-size:14px; }
+  .top h1 { font-size:17px; color:#ffd27a; }
+  .wrap { padding:0 14px; }
+  .stat { display:flex; gap:10px; margin-bottom:12px; }
+  .stat .card { flex:1; background:#171f2a; border:1px solid #26313f; border-radius:12px; padding:12px; text-align:center; }
+  .stat .num { font-size:26px; font-weight:800; color:#fff; }
+  .stat .lab { font-size:11px; color:#8398ad; margin-top:2px; }
+  /* 黑板 + 粉笔槽 */
+  #board {
+    position:relative; height:230px; border-radius:14px; overflow:hidden;
+    background:
+      radial-gradient(120% 90% at 30% 20%, #24413a 0%, #16302b 55%, #0e211d 100%);
+    border:10px solid #6b4a2b; box-shadow: inset 0 0 40px rgba(0,0,0,.55), 0 6px 18px rgba(0,0,0,.4);
+    touch-action:none; cursor:crosshair;
+  }
+  #board::after { content:'粉笔槽'; position:absolute; right:10px; bottom:4px; font-size:10px; color:rgba(255,255,255,.25); }
+  #chalkbar { position:absolute; left:12px; right:12px; bottom:10px; height:26px; background:rgba(0,0,0,.35); border-radius:6px; display:flex; align-items:center; padding:0 8px; gap:6px; }
+  #chalkstick { width:90px; height:14px; border-radius:3px; background:linear-gradient(180deg,#fdfdfd,#cfd4d8); box-shadow:0 1px 3px rgba(0,0,0,.5); transition:width .3s; }
+  #chalktip { font-size:11px; color:#cfe3d8; }
+  #ruler {
+    position:absolute; width:120px; height:34px; left:-200px; top:60px; pointer-events:none;
+    background:repeating-linear-gradient(90deg,#f6e7b4 0 9px,#e8cf7d 9px 10px);
+    border:1px solid #b99b4e; border-radius:4px; box-shadow:0 4px 10px rgba(0,0,0,.5);
+    transform:rotate(-14deg); transition:left .05s linear, top .05s linear;
+    display:flex; align-items:flex-end; justify-content:center; font-size:10px; color:#7a5f22; padding-bottom:2px;
+  }
+  #hint { position:absolute; top:44%; width:100%; text-align:center; color:rgba(255,255,255,.6); font-size:15px; pointer-events:none; }
+  .dust { position:absolute; width:5px; height:5px; border-radius:50%; background:#fff; opacity:.9; pointer-events:none; animation:fall .9s ease-out forwards; }
+  @keyframes fall { to { transform:translate(var(--dx), 70px); opacity:0; } }
+  .sect { background:#171f2a; border:1px solid #26313f; border-radius:12px; padding:14px; margin-top:12px; }
+  .sect h3 { font-size:14px; color:#8fd7ff; margin-bottom:8px; }
+  .sect .desc { font-size:12px; color:#8398ad; line-height:1.6; margin-bottom:10px; }
+  button { border:none; border-radius:8px; padding:11px 14px; font-size:14px; font-weight:700; cursor:pointer; }
+  .btn-x { background:#f0a13a; color:#1a1206; }
+  .btn-p { background:#4c8bf5; color:#fff; }
+  .btn-g { background:#2ea043; color:#fff; }
+  select { width:100%; padding:11px; border-radius:8px; background:#0f1620; color:#e8eef5; border:1px solid #2b3849; font-size:14px; margin-bottom:10px; }
+  .grams-in { display:flex; gap:8px; align-items:center; margin-bottom:10px; }
+  .grams-in input { flex:1; padding:11px; border-radius:8px; background:#0f1620; color:#fff; border:1px solid #2b3849; font-size:15px; }
+  #log { font-size:12px; color:#9db3c8; margin-top:8px; line-height:1.7; max-height:120px; overflow:auto; }
+  #toast { position:fixed; left:50%; bottom:60px; transform:translateX(-50%); background:#000c; color:#fff; padding:10px 18px; border-radius:20px; font-size:13px; display:none; z-index:9; white-space:nowrap; }
+</style>
+<script src="/esc.js"></script>
+</head>
+<body>
+<div class="top"><a href="/">← 回聊天室</a><h1>🖍 我的粉笔盒</h1><span style="width:70px"></span></div>
+<div class="wrap">
+  <div class="stat">
+    <div class="card"><div class="num" id="st-g">0g</div><div class="lab">存量粉笔</div></div>
+    <div class="card"><div class="num" id="st-day">0/120g</div><div class="lab">今日已刮</div></div>
+    <div class="card"><div class="num" id="st-pour">0s</div><div class="lab">今日已泼</div></div>
+  </div>
+
+  <div id="board">
+    <div id="hint">👉 按住黑板来回刮（尺子磨粉笔）</div>
+    <div id="ruler">📏</div>
+    <div id="chalkbar"><div id="chalkstick"></div><span id="chalktip">0.1g / 下</span></div>
+  </div>
+
+  <div class="sect">
+    <h3>🍊 粉笔换橘子（可选，不换也行）</h3>
+    <div class="desc">每 1g 粉笔 = 1 个🍊（非绑定）。攒着也行，攒多了泼人更爽。</div>
+    <div class="grams-in">
+      <input type="number" id="x-g" min="1" step="1" placeholder="要卖的克数（留空=全部）">
+      <button class="btn-x" onclick="doExchange()">兑换</button>
+    </div>
+  </div>
+
+  <div class="sect">
+    <h3>🪅 泼粉笔</h3>
+    <div class="desc">选一个在线同学，1g 泼 1 秒 —— 被泼的人在此期间<b>看不到任何消息</b>。不能泼自己/老师（管理员）；每人每天有限额，别把同学眼睛擦麻了。</div>
+    <select id="p-target"><option value="">加载在线用户…</option></select>
+    <div class="grams-in">
+      <input type="number" id="p-g" min="1" step="1" value="3" placeholder="克数(1g=1秒)">
+      <button class="btn-p" onclick="doPour()">泼！</button>
+    </div>
+    <div id="log"></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+(function () {
+  var token = localStorage.getItem('token');
+  var $ = function (id) { return document.getElementById(id); };
+  if (!token) { $('hint').textContent = '请先回聊天室登录'; return; }
+  var TK = function (msg, ms) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.style.display = 'block';
+    clearTimeout(TK._);
+    TK._ = setTimeout(function () { t.style.display = 'none'; }, ms || 2200);
+  };
+
+  var state = {};
+  function refresh() {
+    fetch('/api/chalk', { headers: { Authorization: token } }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) return;
+      state = d;
+      $('st-g').textContent = d.grams + 'g';
+      $('st-day').textContent = d.dayGrams + '/' + d.dayMax + 'g';
+      $('st-pour').textContent = d.pouredToday + 's';
+      var pct = Math.max(4, Math.min(100, d.grams / 20 * 100));
+      $('chalkstick').style.width = pct + '%';
+      $('chalktip').textContent = '+' + (d.orangePerG) + '🍊/g';
+      if (d.blindSeconds > 0) TK('你眼睛里还有粉笔灰…还需擦 ' + d.blindSeconds + ' 秒（来自 ' + d.blindBy + '）', 4000);
+    });
+  }
+  refresh();
+  function loadTargets() {
+    fetch('/api/chalk/targets', { headers: { Authorization: token } }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d.ok) return;
+      var sel = $('p-target');
+      sel.innerHTML = '<option value="">— 选择在线同学 —</option>' + d.targets.map(function (t) {
+        return '<option value="' + esc(t.name) + '">' + esc(t.displayName) + '</option>';
+      }).join('');
+    });
+  }
+  loadTargets();
+
+  // ---- 刮粉笔: 按住黑板来回刮 ----
+  var board = $('board'), ruler = $('ruler');
+  var scraping = false, lastX = 0, dist = 0, THRESH = 46; // 来回累计 46px = 1 下
+  function moveRuler(x, y) {
+    ruler.style.left = Math.max(0, Math.min(board.clientWidth - 120, x - 60)) + 'px';
+    ruler.style.top = Math.max(0, Math.min(board.clientHeight - 40, y - 17)) + 'px';
+  }
+  function puff(x, y) {
+    for (var i = 0; i < 6; i++) {
+      var p = document.createElement('div');
+      p.className = 'dust';
+      p.style.left = x + 'px'; p.style.top = y + 'px';
+      p.style.setProperty('--dx', ((Math.random() - .5) * 50) + 'px');
+      p.style.width = p.style.height = (3 + Math.random() * 4) + 'px';
+      board.appendChild(p);
+      setTimeout(function (el) { return function () { el.remove(); }; }(p), 950);
+    }
+  }
+  function onDown(e) { scraping = true; var pt = ev(e); lastX = pt.x; dist = 0; moveRuler(pt.x, pt.y); $('hint').style.display = 'none'; e.preventDefault(); }
+  function onMove(e) {
+    if (!scraping) return;
+    var pt = ev(e);
+    dist += Math.abs(pt.x - lastX); lastX = pt.x;
+    moveRuler(pt.x, pt.y);
+    if (dist >= THRESH) {
+      dist = 0;
+      puff(pt.x, pt.y + 14);
+      socket.emit('chalk_stroke', function (r) {
+        if (r.ok) {
+          state.grams = r.grams; state.dayGrams = r.dayGrams;
+          $('st-g').textContent = r.grams + 'g';
+          $('st-day').textContent = r.dayGrams + '/' + r.dayMax + 'g';
+          $('chalkstick').style.width = Math.max(4, Math.min(100, r.grams / 20 * 100)) + '%';
+          if (navigator.vibrate) { try { navigator.vibrate(8); } catch (e2) {} }
+        } else if (r.cooldown) { /* 手速太快, 静默 */ }
+        else { TK(r.msg); refresh(); }
+      });
+    }
+    e.preventDefault();
+  }
+  function onUp() { scraping = false; }
+  function ev(e) { var t = e.touches ? e.touches[0] : e; var r = board.getBoundingClientRect(); return { x: t.clientX - r.left, y: t.clientY - r.top }; }
+  board.addEventListener('touchstart', onDown, { passive: false });
+  board.addEventListener('touchmove', onMove, { passive: false });
+  board.addEventListener('mousedown', onDown);
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
+
+  // ---- 兑换 ----
+  window.doExchange = function () {
+    var v = Number($('x-g').value) || undefined;
+    fetch('/api/chalk/exchange', { method: 'POST', headers: { Authorization: token, 'Content-Type': 'application/json' }, body: JSON.stringify(v ? { grams: v } : {}) })
+      .then(function (r) { return r.json(); }).then(function (d) {
+        if (d.ok) { TK('换了 ' + d.usedGrams + 'g → +' + d.oranges + '🍊，剩 ' + d.leftGrams + 'g'); log('🍊 兑换成功 +' + d.oranges + '（余额 ' + d.balance + '）'); refresh(); }
+        else TK(d.msg);
+      }).catch(function () { TK('网络错误'); });
+  };
+
+  // ---- 泼 ----
+  window.doPour = function () {
+    var target = $('p-target').value;
+    var g = Number($('p-g').value) || 0;
+    if (!target) return TK('先选一个在线同学');
+    if (g < 1) return TK('至少 1g');
+    if (!confirm('把 ' + g + 'g 粉笔泼向 ' + $('p-target').selectedOptions[0].textContent + '？（TA 会 ' + Math.min(g, state.pourMaxOnce || 10) + ' 秒看不到消息）')) return;
+    fetch('/api/chalk/pour', { method: 'POST', headers: { Authorization: token, 'Content-Type': 'application/json' }, body: JSON.stringify({ target: target, grams: g }) })
+      .then(function (r) { return r.json(); }).then(function (d) {
+        if (d.ok) { TK('泼了！' + d.seconds + ' 秒，剩 ' + d.leftGrams + 'g'); log('🪅 泼 ' + target + ' ' + d.seconds + ' 秒（-' + d.costGrams + 'g）'); refresh(); }
+        else { TK(d.msg); refresh(); }
+      }).catch(function () { TK('网络错误'); });
+  };
+
+  function log(t) { var el = $('log'); el.innerHTML = '<div>' + esc(t) + '</div>' + el.innerHTML; }
+
+  // ---- socket ----
+  var socket = io({ auth: { token: token }, transports: ['websocket', 'polling'] });
+  window.socket = socket;
+  socket.on('connect_error', function (e) { TK('连接失败：' + e.message); });
+})();
+</script>
+</body>
+</html>

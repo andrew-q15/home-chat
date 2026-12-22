@@ -9,7 +9,7 @@ const os = require('os');
 
 const ROOT = path.join(__dirname, '..');
 // auth-test 会故意触发登录限速，必须放最后，避免锁住其它用例的注册
-const BLOCKING = ['market-test.js', 'stats-test.js', 'wall-test.js', 'invite-code-test.js', 'admin-plus-test.js', 'speed-duel-test.js'];
+const BLOCKING = ['market-test.js', 'stats-test.js', 'wall-test.js', 'invite-code-test.js', 'admin-plus-test.js', 'speed-duel-test.js', 'chalk-test.js'];
 const INFO_ONLY = ['socket-test.js', 'auth-test.js'];   // socket: 历史语义漂移; auth: 触发限速放最后
 const PORT = process.env.SMOKE_PORT || '3100';
 
@@ -33,7 +33,7 @@ const PORT = process.env.SMOKE_PORT || '3100';
   const log = fs.openSync(path.join(tmp, 'server.log'), 'w');
   const server = spawn(process.execPath, ['server.js'], {
     cwd: tmp, stdio: ['ignore', log, log],
-    env: { ...process.env, SMOKE: '1', NO_COLOR: '1', PORT },
+    env: { ...process.env, SMOKE: '1', NO_COLOR: '1', PORT, CHALK_STROKE_MS: process.env.CHALK_STROKE_MS || '40' },
   });
   const cleanup = (code) => {
     try { server.kill('SIGKILL'); } catch (e) {}
