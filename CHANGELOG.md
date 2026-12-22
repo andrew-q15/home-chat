@@ -103,3 +103,12 @@
 - [本地AI] intel-router 情报局两处必死 bug：①`intelData = intelData.slice()` 对解构 const 重新赋值 → 发情报 500（Assignment to constant variable）；改原地 length=100 截断。②发奖/欠账扣款直改 bal.oranges，被 getBalance 的 oranges=tradeable+bound 恒等式下次覆盖回丢 → 加减全无效；改走 addBoundOrange（免费=绑定轨）+ 欠账期扣回走双轨口径（对齐 loan-router）
 - [本地AI] saveState 磁盘压缩：紧凑 JSON + 消息 null/undefined/空对象字段剪枝（438KB→177KB，-60%）；内存对象不变，JSON.parse 天然兼容旧格式，重启读回验证过（token 有效、/api/history 200 且消息字段完整）；sw 缓存 v3→v4 防旧页残留
 - [验证] 实测发情报 reward=3 → 余额 0→3（bound=3）；npm test 全量绿（market 11/11、stats 21/21、wall 10/10、邀请码 20/20、管理增强 19/19、auth 9/9）；9 个内联 script 块 node --check 全过
+
+## 2026-12-22 新模块：拼手速对决（1v1 服务端权威）
+
+- [本地AI] speed-duel-router.js：排队配对 → 每回合"变红别按→随机1.2~3.5s变绿抢按"，先按者赢下回合、对方掉血；**败方血量 ≤ 上限一半（10 血时 ≤5）后每回合多扣 1（进入重伤期 -2）**，扣到 0 对方获胜；血量 100% 服务端计算
+- [本地AI] 不复用旧 duel-router：它的 duel_sync 直接接受客户端上报 hp（可任意伪造），与 2026-12-20 渗透测试结论冲突；新模块协议只有 sd_join/sd_leave/sd_tap{round}
+- [本地AI] 反作弊：抢跑用服务端时钟判（goAt 不下发，客户端无法提前 1ms）；回合号绑定，跨局/过期/重复 tap 一律丢弃；同账号双窗口禁止自我配对送连胜；掉线/认输判对方赢；未接橘子支付（无经济收益 → 脚本抢赢无利可图），加赌注需同时启用 SD_MIN_REACT 下限
+- [本地AI] public/speed-duel.html：大色块状态机（红=别按 / 绿=抢）、双血条+重伤标记、反应毫秒回显、震动反馈、战绩榜、双方确认再来一局；侧栏"游戏大厅"加 ⚡ 入口
+- [数据] speed-duel.json（战绩）已加入 .gitignore；顺带补漏 bounties.json（此前悬赏数据文件竟然没进 ignore，有入库风险）
+- [验证] tests/speed-duel-test.js 22/22（含 5 类反作弊与伤害节奏 5×1血→6×2血）；全量 npm test 绿（market 11/11 stats 21/21 wall 10/10 邀请码 20/20 管理 19/19 auth 9/9）

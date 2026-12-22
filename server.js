@@ -375,6 +375,10 @@ setupHiking(app, { tokens, callAI, config });
 const setupDuel = require('./duel-router');
 setupDuel(io, {});
 
+// ============ 拼手速对决（服务端权威血量/胜负）============
+const setupSpeedDuel = require('./speed-duel-router');
+setupSpeedDuel(io, { state });
+
 // ============ 上线雷达 ============
 const setupRadar = require('./radar-router');
 setupRadar(io, {

@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>⚡ 拼手速对决 · 橘域网</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #0d1117; color: #e6edf3; display: flex; flex-direction: column;
+    user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  }
+  .bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; font-size: 13px; }
+  .bar a { color: #9aa4b2; text-decoration: none; }
+  .bar .rt { color: #ffb84d; font-weight: 700; }
+
+  .pits { display: flex; gap: 10px; padding: 0 14px 8px; }
+  .pit { flex: 1; background: #161b22; border: 1px solid #21262d; border-radius: 12px; padding: 10px; min-width: 0; }
+  .pit .who { font-size: 13px; font-weight: 700; margin-bottom: 6px; display: flex; justify-content: space-between; gap: 6px; }
+  .pit .who .tag { font-size: 11px; color: #7d8590; font-weight: 400; flex: none; }
+  .hpwrap { height: 16px; background: #21262d; border-radius: 8px; overflow: hidden; position: relative; }
+  .hp { height: 100%; width: 100%; background: linear-gradient(90deg, #2ea043, #56d364); transition: width .25s ease, background .25s; }
+  .pit.heavy .hp { background: linear-gradient(90deg, #d29922, #f85149); }
+  .pit.dead .hp { background: #484f58; }
+  .hpnum { position: absolute; right: 6px; top: 0; font-size: 11px; line-height: 16px; color: #fff; text-shadow: 0 1px 2px #000; }
+  .pit .note { font-size: 11px; color: #d29922; margin-top: 4px; height: 14px; overflow: hidden; }
+
+  #stage {
+    flex: 1; margin: 0 14px 10px; border-radius: 18px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 18px;
+    background: #161b22; border: 2px solid #21262d; transition: background .12s, border-color .12s; cursor: pointer;
+  }
+  #stage.wait { background: #5a1e1e; border-color: #f85149; }
+  #stage.live { background: #14562b; border-color: #3fb950; }
+  #stage.over { background: #1c2433; border-color: #d29922; cursor: default; }
+  #big { font-size: 40px; font-weight: 800; line-height: 1.15; }
+  #stage.live #big { font-size: 64px; }
+  #sub { font-size: 14px; color: #c9d1d9; min-height: 20px; }
+  #tiny { font-size: 12px; color: #7d8590; }
+  .blink { animation: bk .6s steps(2, start) infinite; }
+  @keyframes bk { to { visibility: hidden; } }
+
+  #rules { padding: 0 14px 12px; font-size: 12px; color: #7d8590; line-height: 1.6; }
+  #flash {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(1,4,9,.88); z-index: 50; text-align: center; padding: 20px;
+  }
+  .fbox { background: #161b22; border: 2px solid #d29922; border-radius: 16px; padding: 26px 22px; width: 100%; max-width: 330px; }
+  .fbox .ic { font-size: 54px; }
+  .fbox .ttl { font-size: 20px; font-weight: 800; margin: 8px 0 6px; }
+  .fbox .dsc { font-size: 13px; color: #9aa4b2; margin-bottom: 18px; line-height: 1.5; }
+  .fbox button { padding: 12px 16px; border: none; border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer; margin: 0 4px; }
+  #btn-again { background: #238636; color: #fff; }
+  #btn-exit { background: #30363d; color: #c9d1d9; }
+  #board { position: fixed; left: 14px; right: 14px; bottom: 14px; background: #161b22f2; border: 1px solid #21262d; border-radius: 12px; padding: 12px; display: none; z-index: 40; }
+  #board h4 { font-size: 13px; margin-bottom: 8px; color: #8fd7ff; }
+  #board .row { font-size: 12px; color: #c9d1d9; padding: 3px 0; display: flex; justify-content: space-between; gap: 10px; }
+</style>
+<script src="/esc.js"></script>
+</head>
+<body>
+<div class="bar">
+  <a href="/">← 回聊天室</a>
+  <div><span class="rt" id="score">- 胜 / - 负</span>　<a href="#" id="open-board">战绩榜</a></div>
+</div>
+
+<div class="pits">
+  <div class="pit" id="pitA">
+    <div class="who"><span id="nameA">蓝方</span><span class="tag">A</span></div>
+    <div class="hpwrap"><div class="hp" id="hpA"></div><div class="hpnum" id="numA">-</div></div>
+    <div class="note" id="noteA"></div>
+  </div>
+  <div class="pit" id="pitB">
+    <div class="who"><span id="nameB">红方</span><span class="tag">B</span></div>
+    <div class="hpwrap"><div class="hp" id="hpB"></div><div class="hpnum" id="numB">-</div></div>
+    <div class="note" id="noteB"></div>
+  </div>
+</div>
+
+<div id="stage">
+  <div id="big">⚡ 准备中</div>
+  <div id="sub">正在连接…</div>
+  <div id="tiny">血量掉到一半以下进入重伤期，每回合多扣 1</div>
+</div>
+
+<div id="rules">规则：屏幕<b style="color:#f85149">变红千万别按</b>，<b style="color:#3fb950">变绿瞬间抢按</b>；先按到的赢下本回合，对方掉血。抢跑本回合直接判负。血被扣到 0 的人输。</div>
+
+<div id="flash"><div class="fbox">
+  <div class="ic" id="f-ic">🏆</div>
+  <div class="ttl" id="f-ttl">你赢了</div>
+  <div class="dsc" id="f-dsc"></div>
+  <button id="btn-again">再来一局</button>
+  <button id="btn-exit">离开</button>
+</div></div>
+
+<div id="board"><h4>🏆 拼手速战绩榜</h4><div id="board-rows"></div></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+(function () {
+  var token = localStorage.getItem('token');
+  var $ = function (id) { return document.getElementById(id); };
+  var stage = $('stage'), big = $('big'), sub = $('sub'), tiny = $('tiny');
+
+  // phase: idle | queue | pre | wait(红) | live(绿) | settle | over
+  var S = { phase: 'idle', you: null, round: 0, max: 10, halfAt: 5, hp: null, foeName: '对手', canTap: false };
+
+  if (!token) { big.textContent = '请先登录'; sub.textContent = '回聊天室登录后再进来'; tiny.textContent = ''; return; }
+
+  var socket = io({ auth: { token: token }, transports: ['websocket', 'polling'] });
+  window.socket = socket;
+  var other = function (s) { return s === 'A' ? 'B' : 'A'; };
+
+  function setHp(side, hp) {
+    var pct = Math.max(0, Math.min(100, hp / S.max * 100));
+    $('hp' + side).style.width = pct + '%';
+    $('num' + side).textContent = hp + '/' + S.max;
+    var pit = $('pit' + side);
+    pit.classList.toggle('heavy', hp > 0 && hp <= S.halfAt);
+    pit.classList.toggle('dead', hp <= 0);
+    $('note' + side).textContent = hp <= 0 ? '已倒地' : (hp <= S.halfAt ? '⚠️ 重伤期（每回合多扣1）' : '');
+  }
+  function renderHp() { if (S.hp) { setHp('A', S.hp.A); setHp('B', S.hp.B); } }
+  function setNames() {
+    if (!S.you) return;
+    $('name' + S.you).textContent = '你';
+    $('name' + other(S.you)).textContent = S.foeName;
+  }
+  function say(cls, a, b, c) {
+    stage.className = cls || ''; big.className = '';
+    big.textContent = a; if (b !== undefined) sub.textContent = b; if (c !== undefined) tiny.textContent = c;
+  }
+  function vib(ms) { if (navigator.vibrate) { try { navigator.vibrate(ms); } catch (e) {} } }
+
+  socket.on('connect_error', function (e) { say('', '连接失败', e.message || '请确认已登录', ''); });
+  socket.on('sd_error', function (msg) { sub.textContent = '⚠️ ' + msg; });
+
+  socket.on('sd_queued', function () {
+    S.phase = 'queue'; S.canTap = false;
+    stage.className = ''; big.className = 'blink'; big.textContent = '🔍 等待对手';
+    sub.textContent = '已加入排队，凑满两人就开打';
+    tiny.textContent = '离开本页会取消排队';
+  });
+
+  socket.on('sd_matched', function (d) {
+    S.you = d.you; S.max = d.max; S.halfAt = d.halfAt; S.round = 0;
+    S.foeName = d.opponent[other(d.you)];
+    S.hp = { A: d.max, B: d.max };
+    S.phase = 'pre'; S.canTap = false;
+    setNames(); renderHp();
+    say('', '🤝 配对成功', '对手：' + S.foeName, '即将开始 —— 看到绿色才能按');
+  });
+
+  // 服务端每个回合开始都会广播 sd_state（含 phase/hp）
+  socket.on('sd_state', function (st) {
+    S.max = st.max || S.max; S.halfAt = st.halfAt || S.halfAt;
+    S.hp = st.hp; S.round = st.round; renderHp();
+    if (st.phase === 'waiting' && st.round > 0 && S.phase !== 'settle') showWait(st.round);
+  });
+
+  function showWait(round) {
+    S.phase = 'wait'; S.canTap = false; S.round = round;
+    say('wait', '✋ 别按', '忍住…变绿再抢', '第 ' + round + ' 回合　抢跑＝本回合判负');
+  }
+  socket.on('sd_go', function (d) {
+    S.phase = 'live'; S.canTap = true; S.round = d.round;
+    say('live', '抢！！！', '点屏幕任意处 / 按空格', '第 ' + d.round + ' 回合　谁先按谁赢');
+    vib(25);
+  });
+
+  socket.on('sd_round', function (d) {
+    S.canTap = false; S.phase = 'settle';
+    S.hp = d.hp || S.hp; renderHp();
+    var youWin = d.winSide === S.you;
+    var why = d.reason === 'false_start'
+      ? (youWin ? '对手抢跑，这回合你白赚' : '你抢跑了！这回合白送')
+      : (youWin ? '手速更快，拿下本回合' : '被对手抢先，掉了 ' + d.dmg + ' 血');
+    say('', youWin ? '✅ 这回合你赢' : '❌ 这回合你输', why,
+        d.react != null ? '你的反应用时：' + d.react + ' ms' : '下一回合马上开始');
+    vib(youWin ? 20 : 90);
+  });
+
+  socket.on('sd_round_skip', function () {
+    S.canTap = false; S.phase = 'settle';
+    say('', '🫥 空回合', '两人都没按，这回合不算', '重新准备…');
+  });
+
+  socket.on('sd_over', function (d) {
+    S.canTap = false; S.phase = 'over';
+    var win = d.winner === S.you;
+    say('over', win ? '🏆 你赢了' : '💀 你输了', '', '');
+    var why = d.reason === 'ko' ? '把对手血量扣到了 0'
+      : d.reason === 'forfeit' ? '对手主动认输退出'
+      : d.reason === 'quit' ? '对手掉线'
+      : d.reason === 'false_start' ? '对手抢跑导致血量清零' : '对局结束';
+    $('f-ic').textContent = win ? '🏆' : '💀';
+    $('f-ttl').textContent = win ? '你赢了！' : '你的血被扣光了';
+    $('f-dsc').textContent = why + (d.winnerName ? '（胜者：' + d.winnerName + '）' : '');
+    $('btn-again').textContent = '再来一局';
+    $('flash').style.display = 'flex';
+    loadScore();
+  });
+  socket.on('sd_rematch_want', function () { $('btn-again').textContent = '对方想再战，点此确认'; });
+  socket.on('sd_restart', function (d) {
+    $('flash').style.display = 'none';
+    S.max = d.max; S.hp = { A: d.max, B: d.max }; S.round = 0; renderHp();
+    say('', '🔁 再来一局', '准备变红…', '看到绿色才能按');
+  });
+  socket.on('sd_left', function () { $('flash').style.display = 'none'; });
+
+  // ---- 点击 / 空格 ----
+  function tap(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (S.phase === 'wait') { socket.emit('sd_tap', { round: S.round }); S.phase = 'settle'; return; } // 交给服务端判抢跑
+    if (S.phase !== 'live' || !S.canTap) return;
+    S.canTap = false;
+    say('', '… 等待判定', '已提交，看谁更快', '');
+    socket.emit('sd_tap', { round: S.round });
+  }
+  stage.addEventListener('touchstart', tap, { passive: false });
+  stage.addEventListener('mousedown', tap);
+  window.addEventListener('keydown', function (e) {
+    if (e.repeat) return;
+    if (e.code === 'Space' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); tap(); }
+  });
+  window.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  window.addEventListener('beforeunload', function () { socket.emit('sd_leave'); });
+
+  $('btn-again').addEventListener('click', function () { socket.emit('sd_rematch'); });
+  $('btn-exit').addEventListener('click', function () { socket.emit('sd_leave'); location.href = '/'; });
+
+  function loadScore() {
+    socket.emit('sd_stats', function (d) {
+      if (!d || !d.ok) return;
+      $('board-rows').innerHTML = (d.rows && d.rows.length)
+        ? d.rows.map(function (r) { return '<div class="row"><span>' + esc(r.name) + '</span><span>' + r.w + ' 胜 / ' + r.l + ' 负</span></div>'; }).join('')
+        : '<div class="row"><span>还没有战绩</span></div>';
+    });
+  }
+  $('open-board').addEventListener('click', function (e) {
+    e.preventDefault();
+    var b = $('board');
+    b.style.display = b.style.display === 'block' ? 'none' : 'block';
+    if (b.style.display === 'block') loadScore();
+  });
+
+  // 确认登录态 → 进排队
+  fetch('/api/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token }) })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (!d.ok) { say('', '需要重新登录', '回聊天室登录后再进来', ''); return; }
+      $('score').dataset.me = d.username;
+      socket.emit('sd_join');
+    })
+    .catch(function () { socket.emit('sd_join'); });
+  function loadScore2() {
+    socket.emit('sd_stats', function (d) {
+      if (!d || !d.ok) return;
+      var mine = (d.rows || []).filter(function (r) { return r.name === $('score').dataset.me; })[0];
+      $('score').textContent = mine ? (mine.w + ' 胜 / ' + mine.l + ' 负') : '0 胜 / 0 负';
+    });
+  }
+  socket.on('sd_over', loadScore2);
+  socket.on('sd_restart', loadScore2);
+})();
+</script>
+</body>
+</html>

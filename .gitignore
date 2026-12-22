@@ -92,3 +92,5 @@ docs/
 server.js.fixed
 orange-host-apk/
 public/*.apk
+bounties.json
+speed-duel.json
