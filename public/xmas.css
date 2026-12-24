@@ -1,0 +1,129 @@
+/* ============================================================
+   Orange Network · 圣诞装饰（仅 12/22–12/28 由 /api/xmas 门控注入）
+   设计原则：
+   1) 全部挂在独立 id/class 上，绝不改动页面原有 DOM 结构与布局；
+   2) 覆盖层 pointer-events:none，除「关闭装饰」按钮外不拦截任何点击；
+   3) 只用系统字体与 emoji，不引外链字体（离线/CSP 友好）；
+   4) 尊重 prefers-reduced-motion：系统开了减弱动态就只留静态装饰。
+   ============================================================ */
+:root {
+  --ox-red: #d62839;
+  --ox-green: #1b7a43;
+  --ox-gold: #f6c453;
+  /* 品牌橙保留，圣诞元素做点缀而非替换 */
+}
+
+/* 飘雪画布：铺满视口、置底交互、盖在内容之上 */
+#ox-xmas-snow {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2147483000; /* 尽量在最上层，但不影响点击 */
+  display: block;
+}
+
+/* 顶部彩灯串 */
+#ox-xmas-lights {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  height: 26px;
+  pointer-events: none;
+  z-index: 2147483001;
+  display: flex;
+  justify-content: space-around;
+  align-items: flex-start;
+  /* 一条微微下垂的线 */
+  background:
+    radial-gradient(circle at 50% 0, transparent 0, transparent 100%);
+}
+#ox-xmas-lights::before {
+  content: "";
+  position: absolute;
+  left: -2%; right: -2%; top: 3px;
+  height: 16px;
+  border-top: 2px solid rgba(246,196,83,.55);
+  border-radius: 0 0 60% 60% / 0 0 100% 100%;
+}
+.ox-bulb {
+  width: 8px; height: 12px;
+  margin-top: 6px;
+  border-radius: 50% 50% 55% 55%;
+  background: var(--c, #fff);
+  box-shadow: 0 0 6px 1px var(--c, #fff), 0 0 12px 2px rgba(255,255,255,.25);
+  animation: ox-blink 1.6s ease-in-out infinite;
+  animation-delay: var(--d, 0s);
+  position: relative;
+}
+.ox-bulb::before {
+  content: "";
+  position: absolute; top: -4px; left: 2px;
+  width: 4px; height: 4px; background: #9a7b3a; border-radius: 1px;
+}
+@keyframes ox-blink {
+  0%, 100% { opacity: 1; filter: brightness(1.15); }
+  50%      { opacity: .35; filter: brightness(.7); }
+}
+
+/* 右下角松枝 + 橘子圣诞帽（品牌融合：🍊 戴帽） */
+#ox-xmas-corner {
+  position: fixed;
+  /* 抬到聊天输入栏之上：主大厅底部 #input-bar 约 64px 高，贴底会盖住发送键区域 */
+  right: 10px; bottom: 66px;
+  font-size: 34px;
+  line-height: 1;
+  z-index: 2147483001;
+  pointer-events: none;
+  text-shadow: 0 2px 6px rgba(0,0,0,.35);
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  opacity: .95;
+}
+#ox-xmas-corner .ox-holly { font-size: 30px; }
+#ox-xmas-corner .ox-orange {
+  position: relative;
+  font-size: 28px;
+}
+#ox-xmas-corner .ox-hat {
+  position: absolute;
+  top: -12px; left: 1px;
+  font-size: 17px;
+  transform: rotate(-18deg);
+}
+
+/* 关闭/恢复按钮：整个覆盖层里唯一可点击的元素 */
+#ox-xmas-toggle {
+  position: fixed;
+  left: 10px; bottom: 66px; /* 同上，避开输入栏；无输入栏的页面只是浮得稍高 */
+  z-index: 2147483002;
+  pointer-events: auto;
+  cursor: pointer;
+  font: 600 12px/1 -apple-system, "PingFang SC", sans-serif;
+  color: #fff;
+  background: rgba(27,122,67,.85);
+  border: 1px solid rgba(255,255,255,.25);
+  border-radius: 20px;
+  padding: 7px 11px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.3);
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+#ox-xmas-toggle:active { transform: scale(.96); }
+/* 关闭态：按钮变矮，提示还能点开 */
+body.ox-xmas-off #ox-xmas-toggle { background: rgba(90,100,112,.8); }
+body.ox-xmas-off #ox-xmas-snow,
+body.ox-xmas-off #ox-xmas-lights,
+body.ox-xmas-off #ox-xmas-corner { display: none !important; }
+
+/* 减弱动态：系统级偏好优先，静态装饰保留 */
+@media (prefers-reduced-motion: reduce) {
+  .ox-bulb { animation: none; opacity: .9; }
+}
+
+/* 极小屏：缩小角饰，避免遮挡底部输入 */
+@media (max-width: 360px) {
+  #ox-xmas-corner { font-size: 26px; }
+  #ox-xmas-corner .ox-orange { font-size: 22px; }
+}

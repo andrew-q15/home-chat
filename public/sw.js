@@ -1,7 +1,7 @@
 /* 橘域网 PWA Service Worker
  * 策略: API/socket 永不缓存; 导航与静态资源 网络优先,断网回退缓存。
  */
-const CACHE = 'orange-static-v4';
+const CACHE = 'orange-static-v5';
 const API_HINTS = ['/api/', '/socket.io', '/uploads/'];
 
 self.addEventListener('install', (e) => {

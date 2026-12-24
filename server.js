@@ -23,6 +23,7 @@ app.use(express.json({ limit: "1mb" }));
 
 // ============ 鉴权加固：cookie 兜底（旧 token 方式完全兼容） ============
 const authHard = require('./auth-hardening');
+const XMAS = require('./xmas-theme'); // 圣诞装饰：活动期外完全透传，不改任何页面文件
 app.use(authHard.cookieAuthFallback);
 
 // ============ Tailscale 身份识别 [安全热修: 默认关闭, 详见 sec-hardening.js] ============
@@ -53,6 +54,10 @@ app.get("/loan.html", (req, res, next) => {
   if (!user || !user.isSuperAdmin) return res.status(403).send("Forbidden: 仅超级管理员可访问");
   next();
 });
+// 圣诞装饰注入（12/22–12/28，北京时间）。放在超管守卫之后：
+// 未授权请求已在上游被 403 截走，绝不会被这里绕过鉴权直接吐出 HTML。
+XMAS.mount(app, path.join(__dirname, 'public'));
+
 SEC.hardenStatic(app, path.join(__dirname, 'public', 'uploads'));
 app.use(express.static(path.join(__dirname, 'public'), {
   maxAge: '1d', // 缓存静态资源 1 天

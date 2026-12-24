@@ -9,6 +9,16 @@
 - [员工A] 卡 5：修 dashboard.html 字段路径（stats-router.js 改平铺返回并兼容 stats/focus 嵌套，dashboard.html 的 d.stats.xxx → d.xxx、d.focus.xxx → d.xxx；验收四卡三焦点卡数据全通）
 - [员工A] 卡 6：修 market.html myName 被置 null（删除 load() 里 myName = null 置空行，卖家能看到「下架」按钮）
 
+## 2026-12-24 圣诞装饰（全界面，服务端门控 12/22–12/28）
+
+- [助手] 新增 xmas-theme.js + public/xmas.css + public/xmas.js；**60 个页面文件零改动**，由服务端中间件在活动期向 HTML 注入两行外链（`</head>` 前），活动期外中间件完全透传、行为与改动前一致
+- [助手] 日期门控按北京时间 UTC+8 计算（不依赖服务器 TZ 环境变量），测试覆盖 12/21→false、12/22→true、12/28→true、12/29→false 及三种 TZ 一致性
+- [助手] 装饰内容：飘雪画布（出屏回收、粒子数按视口与移动端封顶、DPR≤2、页面隐藏停 rAF）+ 顶部彩灯串 + 右下「🌲🍊🎅」品牌角饰 + 标题加 🎄；悬浮件抬高到 bottom:66px 避开 #input-bar
+- [助手] 用户可在任意页面「🎄 关闭装饰 / 恢复装饰」，写 localStorage 全站共享；**关闭态仍保留按钮**（否则在 A 页关掉后 B 页就没恢复入口）；尊重 prefers-reduced-motion
+- [助手] 安全：注入中间件只认 **public 根目录 *.html**——它是硬白名单，因为该中间件位于 SEC.hardenStatic 之前，若不限制则 /uploads/x.html 会被我们以本站 CSP 同源渲染（等于把已修的存储型 XSS 放回来）；实测超管页未登录仍 403 且响应零注入痕迹，目录穿越/NUL/隐藏文件/非 html 均返回 null
+- [助手] 幂等：注入带 marker 判重；ETag+304 已验；活动期 HTML 缓存降为 max-age=60（跨天准点开关）；sw 缓存 v4→v5
+- [助手] tests/xmas-test.js 45 条（入 BLOCKING 队列）；全量 npm test 通过；socket-test 经 A/B 对照确认是既有抖动（挂不挂载同为 33/40），仍归 INFO_ONLY 不阻塞
+
 ## 2026-10-31 之后
 
 - [员工A] 卡 0：初始化 git 仓库（211 → 116 文件，数据文件/证书/依赖/备份/生成目录全排除）
