@@ -709,7 +709,15 @@ async function stageSocket() {
   t('匿名 socket 被 io.use 拒绝', anonRes !== 'connected', '结果=' + anonRes);
   try { anon.close(); } catch (e) {}
 
-  const joinCh = ARG.channel || '日常';
+  let joinCh = ARG.channel || null;
+  if (!joinCh) {
+    // 用服务端下发的频道列表挑第一个非私聊频道（写死「日常」在生产未必存在，
+    // join 不存在的频道时服务端静默 return，就会误报「收不到 history」）
+    const list = (got.channels && got.channels[0]) || [];
+    const names = list.map((c) => (typeof c === 'string' ? c : (c && (c.name || c.channel)) || '')).filter(Boolean);
+    joinCh = names.find((c) => !String(c).startsWith('DM:')) || names[0] || '日常';
+    info('加入频道', joinCh + '（服务端频道列表共 ' + names.length + ' 个）');
+  }
   s.emit('join', { channel: joinCh });
   await sleep(1600);
   t('加入频道后收到历史(history)', !!got.history, '无 history 事件');
@@ -723,9 +731,11 @@ async function stageSocket() {
   const hb = Number(ARG.heartbeat || 8);
   const t0 = Date.now();
   let appHb = 0, httpHb = 0, httpFail = 0;
+  // 心跳路径优先 /api/version，旧版 404 时退到 /（保证「心跳失败」只表示真断，而不是版本老）
+  const hbPath = (await get('/api/version')).status === 200 ? '/api/version' : '/';
   while (Date.now() - t0 < hb * 1000) {
     s.emit('typing'); appHb++;
-    const v = await get('/api/version'); httpHb++; if (v.status !== 200) httpFail++;
+    const v = await get(hbPath, { token: R.auth && R.auth.token }); httpHb++; if (v.status !== 200) httpFail++;
     await sleep(1000);
   }
   t('心跳窗口内连接未被服务端掐断', !got.disconnect, got.disconnect ? '收到 disconnect' : '');
