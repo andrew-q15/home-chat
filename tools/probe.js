@@ -808,6 +808,23 @@ async function stagePerf() {
   info('静态资源缓存头', imm.headers['cache-control'] || '（未设置）');
 }
 
+/** --cleanup：用超管 token 删除本工具历史上留下的探测临时号（前缀 pv）*/
+async function cleanupProbeAccounts(superToken) {
+  console.log('\n=== 清理探测临时号 ===');
+  const dash = await get('/api/lobster/admin/users', { token: superToken });
+  if (!dash.json || !dash.json.ok || !Array.isArray(dash.json.users)) {
+    return warn('超管 token 无效或 /api/lobster/admin/users 不可用', dash.status + ' ' + JSON.stringify(dash.json || {}).slice(0, 80));
+  }
+  const names = (dash.json.users || []).map((u) => (typeof u === 'string' ? u : u && u.name) || '')
+    .filter((n) => /^pv[0-9a-f]{4,8}$/.test(n));
+  if (!names.length) return info('没有发现探测号（前缀 pv 且为纯 hex 后缀）');
+  info('待清理', names.join(','));
+  for (const nm of names) {
+    const d = await request('POST', '/api/admin/delete-user', { token: superToken, body: { targetName: nm, confirm: nm } });
+    info('删除 ' + nm, d.status + ' ' + JSON.stringify(d.json || {}).slice(0, 80));
+  }
+}
+
 /** [10] 前端错误上报通道 + 探测号收尾 */
 async function stageClientError() {
   console.log('\n=== [10] 前端错误上报 / 收尾 ===');
@@ -824,6 +841,8 @@ async function stageClientError() {
   if (R.cleanupUsers && R.cleanupUsers.length && !R.super && R.auth && R.auth.temp) {
     info('探测号未清理', R.cleanupUsers.join(',') + '（要自动删请加 --super=<超管token>）');
   }
+  if (ARG.cleanup && R.super) await cleanupProbeAccounts(R.super.token);
+  else if (ARG.cleanup) warn('--cleanup 需要 --super=<超管token>');
 }
 
 /* ------------------------------- 报告 ------------------------------- */
