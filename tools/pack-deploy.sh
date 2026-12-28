@@ -51,7 +51,8 @@ rsync -a \
   --exclude 'orange-host-apk/' --exclude 'screen-capture-app/' --exclude 'switch_hack/' \
   --exclude 'camera-rtsp/' --exclude 'logs/' --exclude 'docs/' --exclude 'public/downloads/' \
   --exclude '.env' --exclude 'certs/' --exclude '.DS_Store' --exclude '__pycache__/' \
-  --exclude '*.log' --exclude '*.bak' --exclude '*.bak.*' --exclude '*.bak2' --exclude '*.new' \
+  --exclude '*.log' --exclude '*.bak*' --exclude '*.new' --exclude '*.fixed' \
+  --exclude '*.KNOWN-GOOD-*' --exclude '*.broken-*' --exclude '*.security-backup.*' \
   --exclude 'probe-report.json' --exclude 'tools/oneoff/' \
   --exclude 'data.json' --exclude 'state.json' --exclude 'lobster.json' --exclude 'memory.json' \
   --exclude 'money-ledger.json' --exclude 'writings.json' --exclude 'posts.json' --exclude 'food.json' \
@@ -85,10 +86,10 @@ echo "  ✔ 必需文件齐全，敏感文件已排除"
 
 echo "[5/5] 打包"
 tar -czf "$OUT" -C "$STAGE" .
-SIZE=$(du -h "$OUT" | cut -f1)
+SIZE=$(wc -c < "$OUT" | tr -d ' ')   # 用精确字节数：du 会按块取整，曾把 1.1MB 显示成 2.0M 引起误判
 COUNT=$(tar -tzf "$OUT" | grep -vc '/$' || true)
 echo ""
-echo "✅ 包: $OUT   ($SIZE, $COUNT 个文件)   版本戳: $COMMIT"
+echo "✅ 包: $OUT   ($(awk -v b=$SIZE 'BEGIN{printf "%.1f MB", b/1048576}'), $COUNT 个文件)   版本戳: $COMMIT"
 echo ""
 echo "部署（在服务器上执行）:"
 echo "  cd /home/deploy && mkdir -p orange-chat-new && tar -xzf orange-chat-deploy-$STAMP.tar.gz -C orange-chat-new"
