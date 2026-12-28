@@ -56,7 +56,7 @@ function main() {
     .sort();
 
   const inv = {
-    generatedAt: new Date().toISOString(),
+    generatedAt: 'deterministic', // 不写时间戳：否则每次跑都弄脏 git
     counts: { http: Object.keys(http).length, socketIn: Object.keys(sockets).length, socketOut: Object.keys(emits).length, pages: pages.length },
     http, sockets, emits, pages,
   };
