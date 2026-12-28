@@ -275,7 +275,10 @@ window.addEventListener('keydown', (e) => {
 // 触屏：滑动方向
 
 // === 虚拟摇杆逻辑 ===
-const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+// [2026-12-28 修复] 这里原本又写了一次 const isMobile，但本文件第 75 行已经声明过。
+// 整段是 <script type="module">，ES Module 顶层重复 const 会直接 SyntaxError，
+// 导致「整块脚本一行都不执行」——贪吃蛇页面因此是彻底坏的（不只是摇杆没了）。
+// 探测器 --deep 的模块编译检查抓到了它。改成复用上面那个同值常量。
 const joyZone = document.getElementById('joystick-zone');
 const joyStick = document.getElementById('joystick-stick');
 

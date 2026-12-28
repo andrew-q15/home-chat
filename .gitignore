@@ -95,3 +95,11 @@ public/*.apk
 bounties.json
 speed-duel.json
 chalk.json
+
+# 仓库里 *.json 被整体忽略（历史遗留），但 tools/ 下的是代码产物必须入库
+!tools/
+!tools/route-inventory.json
+# 探测器每次跑都会重写，不入库
+tools/probe-report.json
+# 打包时临时写入的版本戳
+COMMIT

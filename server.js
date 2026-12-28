@@ -16,6 +16,14 @@ const SEC = require('./sec-hardening');
 SEC.sanitizeUpstreamHeaders(app); // 启用 PROXY_SHARED_SECRET 后: 无密钥的伪造 X-Real-IP 一律作废
 const io = new Server(server);
 
+/* [2026-12-28 安全回归修复] 安全响应头必须最早装。
+   之前 SEC.hardenStatic 挂在 XMAS.mount 之后，而圣诞中间件在活动期里会
+   「自己读文件 + res.end」直接把响应发掉——导致 12/22–12/28 每天
+   所有页面都拿不到 CSP / X-Content-Type-Options / X-Frame-Options，
+   等于把 12-20 修好的 XSS 防护拆了七天（实测 curl 首页无 CSP 头）。
+   同理也要排在超管页门禁之前，让 403 响应也带 nosniff。 */
+SEC.hardenStatic(app, path.join(__dirname, 'public', 'uploads'));
+
 // ============ P2P Racing Game Signaling ============
 require("./racing-router")(io);
 
@@ -54,13 +62,20 @@ app.get("/loan.html", (req, res, next) => {
   if (!user || !user.isSuperAdmin) return res.status(403).send("Forbidden: 仅超级管理员可访问");
   next();
 });
+// ============ 服务器版本自证（[2026-12-28] 用户要求）============
+// 必须在 XMAS.mount 之前注册：版本模块用「包装 res.write/res.end」的方式给最终 HTML 补徽标，
+// 而 XMAS 在活动期内会自己读文件并 res.end 掉响应。注册顺序反了，徽标就整期注入不进去。
+const SERVER_VER = require('./server-version');
+SERVER_VER.mount(app, { publicDir: path.join(__dirname, 'public'), rootDir: __dirname });
+
 // 圣诞装饰注入（12/22–12/28，北京时间）。放在超管守卫之后：
 // 未授权请求已在上游被 403 截走，绝不会被这里绕过鉴权直接吐出 HTML。
 XMAS.mount(app, path.join(__dirname, 'public'));
 
-SEC.hardenStatic(app, path.join(__dirname, 'public', 'uploads'));
+// ⚠ SEC.hardenStatic 已在文件顶部调过一次（安全头必须比任何会提前 res.end 的中间件早），
+// 这里不要再调，否则 /uploads 的去执行化中间件会被挂两遍。
 app.use(express.static(path.join(__dirname, 'public'), {
-  maxAge: '1d', // 缓存静态资源 1 天
+  maxAge: '1d', // 缓存静态资源 1 天（HTML 的长缓存会被 server-version 的注入层降到 must-revalidate）
   etag: true
 }));
 
@@ -2934,12 +2949,17 @@ mountAllFeatures(app, io, {
   config,
 });
 const PORT = Number(process.env.PORT) || 3000;
+/* [2026-12-28] 监听地址可配，默认保持 0.0.0.0 不改行为（线上现网就是它）。
+   渗透报告 P1-3 提到「3000 端口公网直挂」——服务器上建议直接写 BIND_HOST=127.0.0.1，
+   nginx 反代到 127.0.0.1:3000 完全够用，且能顺手关掉绕过 nginx 的直连入口。
+   默认值不动是为了避免有同学的设备/旧版 APK 直连 IP:3000 时被误伤。 */
+const BIND_HOST = process.env.BIND_HOST || '0.0.0.0';
 process.on('uncaughtException', (err) => { console.error('[FATAL] Uncaught:', err); });
 process.on('unhandledRejection', (reason) => { console.error('[FATAL] Unhandled:', reason); });
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, BIND_HOST, () => {
   console.log('');
   console.log('========================================');
-  console.log(`  聊天服务跑在 http://0.0.0.0:${PORT}`);
+  console.log(`  聊天服务跑在 http://${BIND_HOST}:${PORT}`);
   console.log('');
   // [安全热修] 口令不再打印到 stdout: pm2 logs / journalctl 会永久留存并可能被共享
   if (process.env.PRINT_SECRETS === '1') {

@@ -1,11 +1,16 @@
 {
-  "name": "desktop",
-  "version": "1.0.0",
-  "description": "",
+  "name": "orange-chat",
+  "version": "1.3.0",
+  "description": "Orange Network 同学社区（聊天 + 小说 + 小游戏）",
   "main": "server.js",
   "scripts": {
     "test": "node tests/run-all.js",
     "start": "node server.js",
+    "probe": "node tools/probe.js",
+    "probe:local": "node tools/probe.js --local",
+    "probe:watch": "node tools/probe.js --loop=120",
+    "inventory": "node tools/gen-route-inventory.js",
+    "pack": "bash tools/pack-deploy.sh",
     "backup:offsite": "bash scripts/offsite-backup.sh"
   },
   "keywords": [],

@@ -9,6 +9,124 @@
 - [员工A] 卡 5：修 dashboard.html 字段路径（stats-router.js 改平铺返回并兼容 stats/focus 嵌套，dashboard.html 的 d.stats.xxx → d.xxx、d.focus.xxx → d.xxx；验收四卡三焦点卡数据全通）
 - [员工A] 卡 6：修 market.html myName 被置 null（删除 load() 里 myName = null 置空行，卖家能看到「下架」按钮）
 
+## 2026-12-28 小说修复 + 服务器版本自证 + 全功能探测器（目录改名 orange-chat）
+
+### 改名
+- 工作区目录 `workspace/home-chat` → `workspace/orange-chat`（品牌统一 Orange Network）。
+  服务器目录仍叫 `/home/deploy/home-chat`：代码全部基于 `__dirname`，改名不影响运行；
+  若要一并改，`mv` 后更新 pm2 脚本路径即可，nginx 不需要动。
+
+### 修：小说发表完全不可用（根因＝后端接口从来没实现）
+- 症状：创作空间写完点「公开发布」，内容直接清空，小说中心永远空着。
+- 根因：`public/writing.html` / `public/novels.html` 调 4 个接口
+  （`GET /api/writings`、`POST /api/writings/save`、`POST /api/writings/publish`、`DELETE /api/writings/:id`），
+  但 `writings-router.js` **只有 coin/like 两条**——另外 4 条在任何版本代码里都不存在
+  （已核 git 全历史 + server-check.js 旧副本，不是「被删了」而是「没写过」）。
+  表现链：请求 404 → `r.json()` 解析 express 的 HTML 错误页抛异常 → 后续渲染不执行 → 编辑器内容丢失。
+  副作用：`writings.json` 一直是 0 字节，`profile-router` / `achievement-router` 读它算
+  「已发布小说数」成就，所以 novel-writer / novel-coin 成就永远为 0。
+- 修法：补齐 list / save / publish / unpublish / delete，字段与前端严格对齐
+  （`mine`+`published` 两个桶、`authorName`/`wordCount`/`likes`/`coins`/`isPublished`）。
+  草稿只有作者可见；`temp-` 前端的本地 id 会自动落成真实 id；删除幂等。
+- 顺带修同类坑（12-21 情报局那个）：投币原先直改 `bal.oranges`，会被
+  `getBalance()` 的恒等式 `oranges = tradeable + bound` 覆盖掉，等于加减全失效。
+  现改走 `deductOrange` / `addBoundOrange` 双轨口，并补余额不足回滚、作者已注销退款。
+- 新增守卫：单篇正文上限 `NOVEL_MAX_CHARS`（默认 60000），标题裁到 60 字，非数字/负数/零额投币全拒。
+- 测试：`tests/novels-test.js` 50/50（含未登录 401、temp- id 落库、读者不可见、重复发布幂等、
+  点赞可逆、越权改/删/撤回三拒、余额精确 ±5、超长被拒）。
+
+### 新增：服务器版本自证（用户要求「自动程序访问特定 JSON 时返回含服务器版本的 JSON」）
+- 新文件 `server-version.js`：
+  - `GET /api/version` → JSON：`version / versionSource / appVersion / branch / commitDate /
+     bootISO / uptimeSec / node / pid / pm2 / serverTimeISO / tz / files(data,writings,lobster) / fingerprint`。
+  - 所有响应加 `X-Orange-Version` 头（`curl -I` 就能判断线上是哪版，不必开页面）。
+  - 版本来源优先级：`SERVER_VERSION`(env) > 根目录 `COMMIT` 文件 > git 提交号 > `package.json`。
+    tar 包里没有 `.git`，所以打包脚本会写 `COMMIT` 文件，保证「无 git 部署」也能自证。
+- 界面左下角显示服务器版本：服务端注入（`public/version-badge.js` + `.css`），**79 个页面零改动**，
+  新增页面自动覆盖。带运行时长/Node 版本/指纹 tooltip，点击可收起（状态存 localStorage 全站共享），
+  主聊天界面自动嵌进侧栏避免压住输入框，窄屏自动抬高。整段包 try/catch，绝不可能弄坏宿主页面。
+- 中间件顺序（两处坑，都已实测）：
+  1. 版本模块**必须**注册在 `XMAS.mount` 之前——圣诞中间件在活动期里自己 `res.end` 掉响应，
+     顺序反了徽标整期注入不进去。且版本模块采用「包装 res.write/res.end 做后处理」而非自己读文件，
+     所以与顺序无关地兼容任何 HTML 来源。
+  2. 注入后正文变长，必须 `removeHeader('Content-Length')`，否则浏览器按旧长度截断整页。
+- 缓存修正：`express.static` 原先给 HTML 打 `max-age=1d`，这是「部署完用户还是旧页面」的根源。
+  注入层把 HTML 降到 `max-age=0, must-revalidate` + 按最终字节算 ETag（304 仍生效，不额外费流量）。
+- `public/sw.js` 缓存名 v5 → v6（否则 SW 继续喂旧 index）。
+- 测试：`tests/version-test.js` 58/58（含注入幂等、`/uploads/*.html` 不被注入的 XSS 面、
+  与圣诞注入共存、304、Content-Length 一致性、徽标脚本可编译）。
+
+### 修（探测器顺手挖出的两个真 bug）
+- **`public/snake.html` 贪吃蛇整页是坏的**：同一个 `<script type="module">` 里
+  `const isMobile` 声明了两次（第 75 行与 278 行）。ES Module 顶层重复 const = SyntaxError，
+  后果不是「摇杆没了」而是**整段脚本一行都不执行**。删掉第二处重复声明，复用同值常量。
+- **圣诞活动期里全站安全响应头丢失（P1 级回归）**：`SEC.hardenStatic` 原先挂在 `XMAS.mount` 之后，
+  而圣诞中间件在活动期内直接 `res.end`，导致 12/22–12/28 每天**所有页面都没有
+  CSP / X-Content-Type-Options / X-Frame-Options / Referrer-Policy**——等于把 12-20 修好的
+  XSS 防护拆了七天。现已把 `SEC.hardenStatic` 上移到文件顶部（早于超管门禁与任何提前 end 的中间件），
+  实测活动期内首页与 403 响应均恢复带 CSP。
+
+### 新增：全功能真实客户端探测器 `tools/probe.js`
+- 定位：每次干完一件事跑一遍，像真浏览器一样验证服务器**所有功能是否可用**，
+  而不是只看首页 200。退出码 0/1，可直接挂 cron/CI。
+- 10 个阶段：连通性/TLS → 版本自证 → 首页 HTML 解析 → 全站页面与静态资源 →
+  鉴权门与安全回归 → 只读接口全量体检 → 小说契约 → WebSocket/心跳 → 性能与传输 → 错误上报通道。
+- **HTML 解析**：逐字符扫描（不能用正则——首页头像 `src="data:image/svg+xml;utf8,<svg …>"`
+  里带 `>`，正则版会满屏假阳性，上一版就因此误报 80 处）判定「标签未闭合 / 属性引号悬空 /
+  裸 JS 漏成可见文本」；内联脚本逐个「只编译不执行」，`type="module"` 特殊处理
+  （剥模块语句 + 包 async 以容忍顶层 await；有 `--experimental-vm-modules` 时用真模块解析器）。
+- **WebSocket 心跳**：`transports:['websocket']` 强制不用轮询降级，实测传输层名字与 socket.id；
+  窗口内每秒打应用层 `typing` + HTTP `/api/version`，并同时观测 engine 层 `ping/heartbeat`。
+  两个坑：①engine 事件必须在 `connect` 之后再挂（engine 对象每次连接新建，挂早了永远数不到，
+  一度误判「服务端不发心跳」）；②`heartbeat` 是「收到任意入站包」计数，`ping` 才是服务端 25s 周期那个。
+  30s 窗口实测 heartbeat=25 / ping=1，与 socket.io 默认 pingInterval=25000 吻合。
+- **覆盖是自动的**：`tools/gen-route-inventory.js` 静态扫描源码得 HTTP 226 条路由 /
+  socket 入 60 事件 / 出 115 事件 / 页面 60 个，探测器按清单打，新增路由自动进入范围。
+- 安全回归内建：伪造 `Tailscale-User-Login` 拿会话（P0-1）、恶意表情 key 写库（P0-2）、
+  `/uploads` HTML 同源渲染（P1）、假 `X-Real-IP`（P1-2/XFF）、超管页未登录 403、注册参数校验。
+- 生产网络已知坑内建处理：`chat.jmqu.top` 带 SNI 的 TLS 握手会被中间网络 RST，直连 IP 反而 200。
+  探测器自动降级为「TCP 连 IP + 保留 SNI/证书校验/Host」（等价 `curl --connect-to`），
+  并把这条判定写进报告，不当成站点故障。
+- 探测身份：服务端 `io.use` 要求 socket 必须带 token（12-20 加固后的正确行为），
+  所以默认注册一次性临时号；`--super=<token>` 才能测投币（新用户余额 0 是产品设计，`ORANGE_DEFAULT=0`）。
+- 自查修正过的三处假结论：①默认爆破登录接口会把自己 IP 锁 10 分钟、连带打死后续用例（改为 `--brute` 才测）；
+  ②注册被限速后退化成「同一账号自己测自己越权」，全绿但毫无意义（改为拿不到第二身份就显式 skip）；
+  ③503 优雅降级（未配外部密钥）被误归 5xx（已单独归类）。
+- 输出：控制台 + `tools/probe-report.json`（机读，含每项 level/detail 与耗时）。
+- 用法：`npm run probe` / `--local` / `--mutate` / `--deep` / `--heartbeat=31` / `--loop=120`。
+
+### 新增：部署打包 `tools/pack-deploy.sh`（npm run pack）
+- 流程：语法自检 → 生成路由清单 → 写 `COMMIT` 版本戳 → rsync 暂存 → **校验包内容** → tar。
+- 先 rsync 再 tar 的原因：macOS 自带 bsdtar 的 `--exclude` 模式匹配与 GNU tar 语义不一致，
+  容易漏排除；暂存目录可以「打完真解开看一遍」。
+- 铁律：必须排除 `node_modules`（12-23 漏写导致 `rsync --delete` 把线上依赖删光、进程起不来）；
+  必须排除 `data.json / .env / certs / uploads / avatars / stickers` 与各状态 `*.json`（同学真实数据与密钥）。
+- 已验证：解包后 `node server.js` 直接起服、`/api/version` 回显 COMMIT、页面 200、探测 98/0 全绿。
+
+### 其他（探测/排查中发现）
+- `localStorage.getItem('username')` 从来没被写过，而 `novels/square/wish/intel` 四页都在读它
+  → 小说中心「我已点赞」高亮等本人判定一直失效。在 `enterChat()`（三条登录路径的唯一汇合点）补写。
+- `GET /api/stats/dashboard` 补登录（渗透报告 P1：无凭证即可拿用户数/在线数/消息量/橘子总量）。
+  实测 `dashboard.html` 本就带 Authorization 头，真实客户端不受影响；`tests/stats-test.js` 同步改为先登录，
+  并新增「未登录被拒」断言（23/23）。
+- `tests/run-all.js` 修正：原 `if (!fs.existsSync(...))` 判断在复制循环已经把仓库里的
+  `data.json/lobster.json` 搬进暂存目录之后才跑，于是「隔离冒烟」实际跑在真实数据副本上，
+  测试号会写进同学数据且用例互相串味（novels 提权用例因此在不同批次结果不一致）。
+  改为无条件覆盖成空壳；并把失败时的输出从「尾巴 6 行」改成列出全部 ✘ 项。
+- `server.js` 监听地址改为可配 `BIND_HOST`，**默认仍是 `0.0.0.0` 不改现网行为**；
+  建议服务器上设 `127.0.0.1`（nginx 反代 `127.0.0.1:3000`，实测足够）以关掉绕过 nginx 的公网直连口（P1-3）。
+- `package.json`：`name` 由 `desktop` 改为 `orange-chat`，`version` 1.0.0 → 1.3.0，新增 probe/pack 等脚本。
+- `.gitignore`：`*.json` 历史规则吞掉了 `tools/route-inventory.json`，补 `!tools/` 白名单；
+  忽略 `tools/probe-report.json` 与临时 `COMMIT`。
+
+### 线上现状与待办
+- 生产实测（2026-12-28）：`nginx/1.30.4`，首页 226889 字节 = **da4a905**；
+  `GET /api/version` → 404，说明 12-24 的圣诞包 `2c73ba7` **仍未部署**。
+- 服务器需执行（本包已含以上全部改动）：解包 → `rsync -a --delete`（exclude 必含 `node_modules/`）
+  → `pm2 restart orange-chat` → `curl -s localhost:3000/api/version` 看版本是否变为新 COMMIT。
+- 服务器 `.env` 建议补：`SERVER_VERSION`（可选，钉一个标识）、`BIND_HOST=127.0.0.1`（可选，关公网直连）。
+- nginx 建议：开 `gzip on`（探测器实测首页 227KB 未压缩全量下发，手机流量偏高）+ `/images` 长缓存 immutable。
+
 ## 2026-12-24 圣诞装饰（全界面，服务端门控 12/22–12/28）
 
 - [助手] 新增 xmas-theme.js + public/xmas.css + public/xmas.js；**60 个页面文件零改动**，由服务端中间件在活动期向 HTML 注入两行外链（`</head>` 前），活动期外中间件完全透传、行为与改动前一致

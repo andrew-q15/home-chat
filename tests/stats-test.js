@@ -8,8 +8,23 @@ function report(name, ok, extra) {
 }
 
 async function main() {
-  let r = await fetch(URL + '/api/stats/dashboard');
-  report('GET /api/stats/dashboard 返回 200', r.status === 200, 'HTTP ' + r.status);
+  /* [2026-12-28] 本接口原先完全无鉴权（12-20 渗透报告 P1：任何人可拿到
+     用户数/在线数/消息量/橘子总量）。现已改为至少登录，故测试要先拿 token。
+     注意 dashboard.html 本来就带 Authorization 头，真实客户端不受影响。 */
+  const rnd = Math.random().toString(16).slice(2, 8);
+  const rr = await fetch(URL + '/api/register', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'st' + rnd, password: 'St' + rnd + 'x1A' }),
+  });
+  const rd = await rr.json();
+  report('测试账号注册成功', !!rd.token, rd.msg);
+  const TK = rd.token || '';
+
+  const anon = await fetch(URL + '/api/stats/dashboard');
+  report('未登录访问被拒（P1 信息泄露已修）', anon.status === 401 || anon.status === 403, 'HTTP ' + anon.status);
+
+  let r = await fetch(URL + '/api/stats/dashboard', { headers: { Authorization: TK } });
+  report('登录后 GET /api/stats/dashboard 返回 200', r.status === 200, 'HTTP ' + r.status);
   let d = await r.json();
   report('ok=true', d.ok === true);
 

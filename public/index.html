@@ -1438,6 +1438,11 @@ document.addEventListener('dblclick', (e) => {
     authScreen.style.display = 'none';
     chatScreen.classList.add('active');
     document.getElementById('me-name').textContent = myName;
+    /* [2026-12-28 修复] novels/square/wish/intel 四页一直读 localStorage.getItem('username')，
+       但登录流程从来只写 token，从不写 username → 这些页面拿到的永远是空串。
+       小说中心的「我已点赞」高亮、悬赏/广场的本人判定全部失效。三条登录路径
+       (注册/Tailscale/verify) 最后都汇到这里，所以在唯一出口补写。 */
+    try { localStorage.setItem('username', myName); } catch (e) {}
     startSocket();
     fetchBalance();
   }

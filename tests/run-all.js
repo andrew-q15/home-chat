@@ -9,7 +9,7 @@ const os = require('os');
 
 const ROOT = path.join(__dirname, '..');
 // auth-test 会故意触发登录限速，必须放最后，避免锁住其它用例的注册
-const BLOCKING = ['market-test.js', 'stats-test.js', 'wall-test.js', 'invite-code-test.js', 'admin-plus-test.js', 'speed-duel-test.js', 'chalk-test.js', 'xmas-test.js'];
+const BLOCKING = ['version-test.js', 'novels-test.js', 'market-test.js', 'stats-test.js', 'wall-test.js', 'invite-code-test.js', 'admin-plus-test.js', 'speed-duel-test.js', 'chalk-test.js', 'xmas-test.js'];
 const INFO_ONLY = ['socket-test.js', 'auth-test.js'];   // socket: 历史语义漂移; auth: 触发限速放最后
 const PORT = process.env.SMOKE_PORT || '3100';
 
@@ -25,10 +25,19 @@ const PORT = process.env.SMOKE_PORT || '3100';
   fs.cpSync(path.join(ROOT, 'public'), path.join(tmp, 'public'), { recursive: true });
   fs.cpSync(path.join(ROOT, 'tests'), path.join(tmp, 'tests'), { recursive: true });
   fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(tmp, 'node_modules'));
-  // fresh 状态文件
-  for (const j of ['data.json', 'state.json', 'lobster.json', 'money-ledger.json']) {
-    if (!fs.existsSync(path.join(tmp, j))) fs.writeFileSync(path.join(tmp, j), JSON.stringify(j === 'data.json' ? {} : { users: {}, channels: [], histories: {} }));
-  }
+  /* fresh 状态文件：必须无条件覆盖。
+     [2026-12-28 修复] 原来写的是 `if (!fs.existsSync(...))`，但上面的复制循环已经把
+     仓库里的 data.json / lobster.json 一起搬进来了（注释本意是"排除线上数据"），
+     于是"隔离冒烟"实际跑在真实数据副本上：测试号会写进同学数据、且用例之间
+     互相影响（本轮 novels-test 的 /admin2 提权就因此在不同批次结果不一致）。 */
+  const FRESH = {
+    'data.json': { users: {}, channels: [], histories: {}, tokens: {} },
+    'state.json': { users: {}, channels: [], histories: {} },
+    'lobster.json': { balances: {} },
+    'money-ledger.json': {},
+    'writings.json': [],
+  };
+  for (const [name, body] of Object.entries(FRESH)) fs.writeFileSync(path.join(tmp, name), JSON.stringify(body));
 
   const log = fs.openSync(path.join(tmp, 'server.log'), 'w');
   const server = spawn(process.execPath, ['server.js'], {
@@ -76,7 +85,13 @@ const PORT = process.env.SMOKE_PORT || '3100';
     } catch (e) {
       if (INFO_ONLY.includes(t)) { console.log(`ℹ️ ${t} 部分失败(参考，不阻塞)`); continue; }
       failed++;
-      console.error(`❌ ${t} 崩溃:`, (e.stdout || e.message).toString().split('\n').slice(-6).join('\n'));
+      // 失败时打印全部 ✘ 行，别只给尾巴——否则「几项失败」根本看不出是哪几项
+      const out = (e.stdout || e.stderr || e.message || '').toString();
+      const lines = out.split('\n');
+      const marks = lines.filter((l) => /^(✘|❌)/.test(l));
+      console.error(`❌ ${t} 未通过`);
+      if (marks.length) console.error('   失败项:\n' + marks.map((l) => '   ' + l).join('\n'));
+      else console.error(lines.slice(-8).join('\n'));
     }
   }
   console.log(failed === 0 ? '\n✅ 冒烟套件全部通过' : `\n❌ ${failed} 个用例未通过`);

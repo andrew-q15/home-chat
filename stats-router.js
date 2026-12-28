@@ -27,8 +27,12 @@ module.exports = function setupStats(app, ctx) {
     return names.size;
   }
 
+  // [2026-12-20 渗透报告 P1] 本接口原先完全未鉴权，任何人可拿到实时经营数据
+  // （用户数/在线数/消息量/橘子总量）。现改为至少登录；超管页本身另有页面级鉴权。
   app.get('/api/stats/dashboard', (req, res) => {
     try {
+      const who = ctx.tokens && ctx.tokens[req.headers.authorization];
+      if (!who) return res.status(401).json({ ok: false, msg: '未登录' });
       const users = state.users || {};
       const histories = state.histories || {};
       const balances = (lobsterData && lobsterData.balances) || {};
