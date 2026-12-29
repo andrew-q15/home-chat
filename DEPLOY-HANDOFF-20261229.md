@@ -54,13 +54,20 @@ pm2 logs orange-chat --lines 30 --nostream      # 必须看到「上传/头像�
 curl -s localhost:3000/api/version | head -c 300
 
 # ② 本次核心修复：原型链键必须全部 401（修复前是 400/200）
+# ⚠ 频道名一定要 URL 编码！curl 里直接写中文会把裸 UTF-8 字节塞进请求行，
+#   被 Node 的 HTTP 解析器当场判 400 Bad Request（空响应体，根本没进应用），
+#   看起来像"鉴权还是被绕过了"，其实是假警报（这个坑本机踩过两次）。
+CH=$(python3 -c "import urllib.parse;print(urllib.parse.quote('日常'))")   # 或直接用 ASCII 频道名
 for k in constructor toString valueOf hasOwnProperty __proto__; do
   printf "%-18s history=%s search=%s balance=%s\n" "$k" \
-    "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: $k" 'localhost:3000/api/history?channel=日常')" \
+    "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: $k" "localhost:3000/api/history?channel=$CH")" \
     "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: $k" 'localhost:3000/api/search?q=a')" \
     "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: $k" localhost:3000/api/balance)"
 done
 # 期望：三列全是 401
+# 复核判据（不要只看状态码，要看响应体）：
+#   curl -s -H "Authorization: constructor" "localhost:3000/api/history?channel=$CH"
+#   → 必须是 {"ok":false,"msg":"未登录"}；若返回 {"ok":true,...} 说明没修好
 
 # ③ 未登录 version 不再泄露 pid/fingerprint（部署验收字段仍在）
 curl -s localhost:3000/api/version | grep -o '"pid":[0-9]*\|"fingerprint":"[^"]*"' || echo "OK: 未登录已剪掉 pid/fingerprint"
