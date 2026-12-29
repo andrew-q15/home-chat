@@ -755,8 +755,13 @@ app.post('/api/register', authHard.rateLimitAuth, (req, res) => {
   // [2026-12-29 安全加固] 用户名会作为 state.users 的键、并被拼进 DM 频道名:
   //   - 原型链键(constructor/toString/__proto__…)一律拒绝;
   //   - 含 '|' / ':' 能伪造出别人的私聊频道名, 同样拒绝。
-  if (PROTO_KEYS.has(String(username)) || !/^[\w\u4e00-\u9fa5.\-]{1,20}$/.test(String(username))) {
-    return res.json({ ok: false, msg: '用户名只能包含中英文、数字、下划线、点或短横线' });
+  // ⚠ 这里刻意不用"字符白名单"：站内真实账号里有 `6号。`、`6号的RK3576电脑【自制的】`
+  //   这种带中文句号/方括号的名字，白名单会把同学正常起名习惯一起杀掉(误杀回归)。
+  //   真正危险的只有: 原型链键(由 PROTO_KEYS 拦) + 频道名分隔符 | : 与路径符 /
+  //   + 控制字符(污染日志/DM 解析)。因此改成精准黑名单。
+  const un = String(username);
+  if (PROTO_KEYS.has(un) || /[|:\/]/.test(un) || /[\u0000-\u001f\x7f]/.test(un)) {
+    return res.json({ ok: false, msg: '用户名不能包含 | : / 或控制字符' });
   }
   if (state.users[username]) return res.json({ ok: false, msg: '用户名已存在' });
 

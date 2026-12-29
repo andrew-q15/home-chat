@@ -84,6 +84,21 @@ const msgs = (got) => got.filter(g => g[0] === 'message').map(g => g[1]);
   }
   r = await raw('POST', '/api/register', { 'Content-Type': 'application/json' }, JSON.stringify({ username: 'a|b:c', password: PWD }));
   t('[注入] 注册含 | : 的用户名被拒(防 DM 频道伪造)', r.j && r.j.ok === false, r.txt);
+  // 反向断言：校验规则必须是"精准黑名单"而不是字符白名单。
+  // 站内真实同学账号里有 `6号。` / `6号的RK3576电脑【自制的】` 这种带中文句号、
+  // 方括号、空格的名字，一旦改成白名单会把正常起名习惯一起杀掉(误杀回归)。
+  for (const fine of ['6号。', '6号的RK3576电脑【自制的】', '张三', 'li.na-1', 'x_y', 'AB cd']) {
+    const rr = await raw('POST', '/api/register', { 'Content-Type': 'application/json' }, JSON.stringify({ username: fine + rnd(2), password: PWD }));
+    t('[无误杀] 注册正常中文名仍放行: ' + fine, rr.code === 200 && rr.j && rr.j.ok === true, rr.txt);
+  }
+  for (const sneaky of ['evil.example/', 'a/b', 'a:b', 'a\nb', 'a\tb']) {
+    const rr = await raw('POST', '/api/register', { 'Content-Type': 'application/json' }, JSON.stringify({ username: sneaky, password: PWD }));
+    t('[注入] 注册含 / : 换行制表的用户名被拒: ' + JSON.stringify(sneaky), rr.j && rr.j.ok === false, rr.txt);
+  }
+  // `a..b` 这类只有点号的名字是无害的(用户名不参与文件路径，头像名用的是 user.id)，
+  // 必须放行，否则又是误杀。
+  const dots = await raw('POST', '/api/register', { 'Content-Type': 'application/json' }, JSON.stringify({ username: 'a..b' + rnd(2), password: PWD }));
+  t('[无误杀] 含点号的用户名仍放行', dots.code === 200 && dots.j && dots.j.ok === true, dots.txt);
   r = await raw('POST', '/api/rename', HJ, JSON.stringify({ displayName: '__proto__' }));
   t('[注入] 改名 __proto__ 被拒', r.code === 400 || (r.j && r.j.ok === false), r.txt);
   r = await raw('POST', '/api/market', HJ, JSON.stringify({ title: 'x', price: 1, image: { __proto__: { admin: 1 } } }));
