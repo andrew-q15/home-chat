@@ -2,6 +2,7 @@
 // 纪律：不动 server.js；自带 Socket 监听；AI 复审失败静默降级，绝不阻塞游戏
 'use strict';
 const fs = require('fs');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const path = require('path');
 
 const DATA_FILE = path.join(__dirname, 'drawguess.json');
@@ -21,7 +22,7 @@ const BAD_WORDS = ['傻逼','操你','妈的','去死','杀人','色情','裸照
   '密码','家庭住址','手机号','电话号码','真实姓名','自杀','炸弹','枪支','约炮','强奸'];
 
 function readData() {
-  try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); }
+  try { return SEC.deepNull(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); }
   catch (e) { return { customWords: [], stats: {} }; }
 }
 function writeData(d) { fs.writeFileSync(DATA_FILE, JSON.stringify(d, null, 2)); }
@@ -132,13 +133,13 @@ module.exports = function setupDrawGuess(app, ctx) {
       }
     } catch (e) { console.error('[你画我猜] 金库扣款异常，不发钱:', e.message); return false; }
     try {
-      const lob = JSON.parse(fs.readFileSync(LOBSTER_FILE, 'utf8'));   // 写前重读最新盘
-      lob.balances = lob.balances || {};
+      const lob = SEC.deepNull(JSON.parse(fs.readFileSync(LOBSTER_FILE, 'utf8')));   // 写前重读最新盘
+      lob.balances = lob.balances || SEC.nullDict();
       const key = lob.balances[id] ? id : (lob.balances[username] ? username : id);
       const b = lob.balances[key] || (lob.balances[key] = { oranges: 0 });
       b.oranges = (Number(b.oranges) || 0) + amount;
       fs.writeFileSync(LOBSTER_FILE, JSON.stringify(lob, null, 2));
-      const back = JSON.parse(fs.readFileSync(LOBSTER_FILE, 'utf8'));  // 写后校验落盘
+      const back = SEC.deepNull(JSON.parse(fs.readFileSync(LOBSTER_FILE, 'utf8')));  // 写后校验落盘
       const got = (back.balances && back.balances[key]) ? Number(back.balances[key].oranges) : 0;
       if (got !== b.oranges) {
         console.error('[你画我猜] 余额落盘校验不一致:', username, b.oranges, got);

@@ -1,4 +1,5 @@
 const fs = require('fs');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const path = require('path');
 const crypto = require('crypto');
 
@@ -7,7 +8,7 @@ module.exports = function setupSnacks(app, ctx) {
   const FOOD_FILE = path.join(__dirname, 'food.json');
 
   function loadFood() {
-    try { return JSON.parse(fs.readFileSync(FOOD_FILE, 'utf8')); }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(FOOD_FILE, 'utf8'))); }
     catch (e) { return { inventory: {}, recipes: {}, snacks: {}, sharedFeed: [] }; }
   }
   function saveFood(data) {
@@ -73,8 +74,8 @@ module.exports = function setupSnacks(app, ctx) {
     const snackRecipes = require('./snack-recipes');
     if (!snackRecipes.methods[method]) return res.status(400).json({ ok: false, msg: '未知加工方式' });
     const data = loadFood();
-    if (!data.inventory) data.inventory = {};
-    if (!data.inventory[userId]) data.inventory[userId] = {};
+    if (!data.inventory) data.inventory = SEC.nullDict();
+    if (!data.inventory[userId]) data.inventory[userId] = SEC.nullDict();
     for (const ing of ingredients) {
       if (!data.inventory[userId][ing] || data.inventory[userId][ing] <= 0) {
         return res.status(400).json({ ok: false, msg: '库存不足: ' + ing });
@@ -175,7 +176,7 @@ module.exports = function setupSnacks(app, ctx) {
     const userId = getUserId(req);
     if (!userId) return res.status(401).json({ ok: false, msg: '未登录' });
     const data = loadFood();
-    const inv = (data.inventory && data.inventory[userId]) || {};
+    const inv = (data.inventory && data.inventory[userId]) || SEC.nullDict();
     res.json({ ok: true, inventory: inv });
   });
 

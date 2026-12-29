@@ -6,6 +6,127 @@
 const path = require('path');
 const crypto = require('crypto');
 
+// ---- 0) [2026-12-29 P0 根因修复] 用户可控键的字典一律用空原型 ----
+// 根因: 全站 42 个文件都用 `tokens[req.headers.authorization]` 做鉴权闸门,
+//       而 {} 继承 Object.prototype, 于是 Authorization: constructor / toString /
+//       valueOf 这类「原型链键」取到的是一个函数/对象(真值), 不是 undefined。
+//       结果: 不带任何凭证就能过 `if (!username) return 401`。
+//       生产实测(2026-12-29): /api/search 返 200+真实结果, /api/history 越过 401,
+//       /api/upload 可落盘, /api/links 可写可删, /api/forgot-password 能往频道灌消息。
+// 做法: 凡是「键来自请求/文件」的映射表(users/tokens/tokenTimes/histories/
+//       channelMeta/pinnedMessages/balances/inventory/recipes/lists/冷却表…)
+//       全部 Object.create(null)。这样 obj[prototypeKey] 恒为 undefined,
+//       所有既有的 `if (!tokens[x])` 判空自动重新成立——一处修完全站生效,
+//       无需逐个改 42 个文件的调用点(逐个改更容易漏)。
+function nullDict(src) {
+  const o = Object.create(null);
+  if (src && typeof src === 'object') {
+    for (const k of Object.keys(src)) o[k] = src[k];
+  }
+  return o;
+}
+
+// ---- 0b) 消息附件 url 白名单 (P1) ----
+// 根因: socket 的 image/file/audio_message 把客户端传的 url 原样入库并广播,
+//       前端只做 escapeAttr(不拦 javascript:), 而 CSP 的 script-src 带 'unsafe-inline',
+//       于是 <a href="javascript:…"> 一点即同源任意 JS。
+//       真实历史数据里附件 url 只有 /uploads/ 与 /stickers/ 两种前缀, 白名单不误伤。
+const MSG_URL_PREFIX = /^\/(uploads|avatars|stickers|system-stickers|list-icons|images|icons|night-outputs)\//;
+function msgUrlSafe(u) {
+  if (u === undefined || u === null || u === '') return null;
+  const s = String(u);
+  if (s.length > 240 || s.indexOf('..') !== -1 || s.indexOf('\u0000') !== -1) return null;
+  if (!MSG_URL_PREFIX.test(s)) return null;
+  return /^\/[A-Za-z0-9!$&'()*+,\-.:_~%@\/]+$/.test(s) ? s : null;
+}
+
+// ---- 0c) 经纬度/短文本净化 (P1) ----
+// 根因: location_message 服务端不做 Number 转换, 前端把 m.lng 裸拼进 href 属性
+//       ("...position=' + m.lng + ',' + m.lat"), 属性注入直接可行。
+function coord(v, lo, hi) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < lo || n > hi) return null;
+  return Math.round(n * 1e6) / 1e6;
+}
+function text(v, max) {
+  if (v === undefined || v === null) return null;
+  // ⚠ 保留 \t 与 \n: 聊天输入框支持 Shift+Enter 多行, 全量剥控制字符会把
+  //   用户的多行消息压成一行(自我回归)。只剥除会破坏日志/HTML/解析的其余控制符。
+  return String(v)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\x7f]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .slice(0, max);
+}
+
+// ---- 0d) 常量时间比较 (P2) ----
+// 口令/API key 的 === 会因短路可计时, 改成等长才比 + timingSafeEqual。
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ba = Buffer.from(a), bb = Buffer.from(b);
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+// ---- 0f) [2026-12-29] 深一层空原型化 ----
+// nullDict 只保护最外层。但真正被用户键索引的往往是内层映射，例如
+//   foodData.inventory[user.id]        —— 内层是 JSON.parse 出来的普通对象
+//   foodData.recipes[user.id] / listData.lists[id] / balances[uid]
+// 实测: POST /api/food/sell {emoji:'constructor'} 时
+//   inv['constructor'] 取到 Object 构造函数(真值) → 绕过 `if (!inv[emoji])` 库存校验,
+//   且 prices['constructor'] 返回函数 → total = 函数 * count = NaN →
+//   addBoundOrange(uid, NaN) 把 bal.bound/oranges 永久写成 NaN(钱包作废)。
+// deepNull 把纯对象的原型摘掉(数组保持数组、元素递归)，一次覆盖全站加载点。
+function deepNull(v, depth) {
+  if (depth === undefined) depth = 0;
+  if (Array.isArray(v)) {
+    if (depth > 8) return v;
+    for (let i = 0; i < v.length; i++) v[i] = deepNull(v[i], depth + 1);
+    return v;
+  }
+  if (v && typeof v === 'object' && depth <= 8) {
+    const o = Object.create(null);
+    for (const k of Object.keys(v)) o[k] = deepNull(v[k], depth + 1);
+    return o;
+  }
+  return v;
+}
+
+// ---- 0e) [2026-12-29] 请求体/参数原型键护栏 ----
+// 场景: 大量路由把 req.body 里的字段当字典键直接写, 例如 market/snacks 的
+//   inv[emoji] = (inv[emoji] || 0) + 1。若 emoji = '__proto__' 且值是对象,
+//   赋值会触发 Object.prototype.__proto__ setter, 把该对象的原型换掉,
+//   于是 inv['🦞'] 这类"本不存在的键"突然读到继承值 —— 可凭空造库存/绕判空。
+//   (全站没有 Object.assign(target, req.body) 这类写法, 因此不构成全局污染,
+//    但每个 router 各自补判空不现实, 这里在入口一次性拦掉三个危险键名。)
+const POISON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function findPoisonKey(obj, depth) {
+  if (!obj || typeof obj !== 'object') return null;
+  if (depth > 6) return 'depth';
+  for (const k of Object.keys(obj)) {
+    if (POISON_KEYS.has(k)) return k;
+    if (obj[k] && typeof obj[k] === 'object') {
+      const inner = findPoisonKey(obj[k], depth + 1);
+      if (inner) return inner;
+    }
+  }
+  return null;
+}
+function guardBodyKeys(app) {
+  const check = (req, res, next) => {
+    const hit = findPoisonKey(req.body, 0) || findPoisonKey(req.query, 0) || findPoisonKey(req.params, 0);
+    if (hit) {
+      console.warn('[安全] 拦截含 ' + hit + ' 键的请求:', req.method, req.path, clientIpTrusted(req));
+      return res.status(400).json({ ok: false, msg: '参数包含非法字段名' });
+    }
+    next();
+  };
+  // 只护 API, 不碰静态资源; 必须在 express.json 之后、任何业务路由之前挂
+  app.use((req, res, next) => {
+    if (req.path.indexOf('/api/') !== 0) return next();
+    return check(req, res, next);
+  });
+}
+
 // ---- 1) 反代信任修正: 只有 nginx(127.0.0.1) 追加的 XFF 最后一跳可信 ----
 // 原实现取 XFF 第一个值 => 攻击者自填假 IP, 登录限速形同虚设(实测 8 连错全部 200)。
 function clientIpTrusted(req) {
@@ -196,6 +317,14 @@ async function assertSafeUrlAsync(raw) {
 }
 
 module.exports = {
+  nullDict,
+  deepNull,
+  guardBodyKeys,
+  findPoisonKey,
+  msgUrlSafe,
+  coord,
+  text,
+  safeEqual,
   clientIpTrusted,
   proxyTrusted,
   sanitizeUpstreamHeaders,

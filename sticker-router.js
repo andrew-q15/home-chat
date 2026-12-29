@@ -1,5 +1,6 @@
 // ============ 贴纸系统 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 const crypto = require('crypto');
 const multer = require('multer');
@@ -12,7 +13,7 @@ if (!fs.existsSync(STICKER_ROOT)) fs.mkdirSync(STICKER_ROOT, { recursive: true }
 
 const STICKER_META = path.join(__dirname, 'stickers.json');
 function loadStickerMeta() {
-  try { return JSON.parse(fs.readFileSync(STICKER_META, 'utf8')); }
+  try { return SEC.deepNull(JSON.parse(fs.readFileSync(STICKER_META, 'utf8'))); }
   catch { return {}; }
 }
 function saveStickerMeta(m) {

@@ -1,5 +1,6 @@
 // ============ 共享白板 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 const crypto = require('crypto');
 
@@ -8,7 +9,7 @@ module.exports = function setupBoard(io, ctx) {
 
   const BOARD_FILE = path.join(__dirname, 'board.json');
   let board = { strokes: [] };
-  try { board = JSON.parse(fs.readFileSync(BOARD_FILE, 'utf8')); } catch {}
+  try { board = SEC.deepNull(JSON.parse(fs.readFileSync(BOARD_FILE, 'utf8'))); } catch {}
   if (!board.strokes) board.strokes = [];
   let boardUndone = {};
   let boardClearVote = null;

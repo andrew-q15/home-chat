@@ -17,6 +17,7 @@
    并且原样保留下游已经设好的 ETag / Cache-Control（xmas 的 max-age=60 不能被踩）。
    ============================================================ */
 const fs = require('fs');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const path = require('path');
 const crypto = require('crypto');
 const { execSync } = require('child_process');
@@ -65,7 +66,7 @@ function info(rootDir) {
   }
 
   let appVersion = null;
-  try { appVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version || null; } catch (e) {}
+  try { appVersion = SEC.deepNull(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))).version || null; } catch (e) {}
 
   // 手工指定最高优先级（服务器上想钉一个标识时用）
   if (process.env.SERVER_VERSION) { version = String(process.env.SERVER_VERSION).trim(); source = 'env'; }
@@ -171,11 +172,40 @@ function mount(app, opts) {
   const publicDir = o.publicDir || path.join(__dirname, 'public');
   const rootDir = o.rootDir || __dirname;
   const BADGE_OFF = process.env.VERSION_BADGE === '0';
+  // 判定是否已登录：仅当调用方注入了 verifyToken 且返回真才算可信。
+  // 没注入时一律当未登录(最小披露)，失败方向是安
+  const verifyToken = typeof o.verifyToken === 'function' ? o.verifyToken : null;
+  const isAuthed = (req) => {
+    if (!verifyToken) return false;
+    try {
+      const tk = (req.headers && req.headers.authorization) ||
+        (req.query && req.query.token) || '';
+      return !!tk && !!verifyToken(String(tk));
+    } catch (e) { return false; }
+  };
 
   const head = (req, res) => {
     const v = liveInfo(rootDir);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Orange-Version', String(v.version));
+    // [2026-12-29 安全加固] /api/version 此前完全公开，等于向任何人广播
+    //   启动时间/pid/node 版本/数据文件体积与指纹（供碰撞与定向攻击）。
+    //   保留版本自证能力(version / uptimeSec / bootISO / files 存在性)与
+    //   tools/probe.js 的全部断言(bootISO/node/uptimeSec/files.data)，
+    //   仅对未登录请求剪掉可直接滥用的运维细节：pid / fingerprint / 文件体积。
+    //   ⚠ 不要在这里删 bootISO 或 files —— probe 与 version-test 依赖它们。
+    if (!isAuthed(req)) {
+      delete v.pid;
+      delete v.fingerprint;
+      delete v.branch;
+      if (v.files) {
+        // 保留 exists/size 让 tools/probe.js 的报告行不变成 undefined；
+        // 剪掉 mtime（数据文件最后写入时间 = 站内活跃度侧漏）。
+        for (const k of Object.keys(v.files)) {
+          v.files[k] = { exists: !!v.files[k].exists, size: v.files[k].size || 0 };
+        }
+      }
+    }
     return v;
   };
   app.get('/api/version', (req, res) => res.json(head(req, res)));

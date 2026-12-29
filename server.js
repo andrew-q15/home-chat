@@ -8,11 +8,16 @@ const EventEmitter = require('events');
 const config = require('./config');
 const multer = require('multer');
 
-let pinnedMessages = {}; // { channel: [msgId1, msgId2] }
+let pinnedMessages = Object.create(null); // { channel: [msgId1, msgId2] }  [2026-12-29] 空原型(此行在 SEC 载入前, 故直接用 Object.create)
 
 const app = express();
 const server = http.createServer(app);
 const SEC = require('./sec-hardening');
+// [2026-12-29] 原型链键黑名单：凡被当作 users/tokens/channels 字典键的用户输入
+//   都过这个表；与"字典一律空原型"构成双保险。
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'toString', 'valueOf', 'hasOwnProperty',
+  'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', '__defineGetter__', '__defineSetter__',
+  '__lookupGetter__', '__lookupSetter__', 'length', 'name']);
 SEC.sanitizeUpstreamHeaders(app); // 启用 PROXY_SHARED_SECRET 后: 无密钥的伪造 X-Real-IP 一律作废
 const io = new Server(server);
 
@@ -28,6 +33,7 @@ SEC.hardenStatic(app, path.join(__dirname, 'public', 'uploads'));
 require("./racing-router")(io);
 
 app.use(express.json({ limit: "1mb" }));
+SEC.guardBodyKeys(app); // [2026-12-29] 拦 req.body/query/params 里的 __proto__ 等毒键
 
 // ============ 鉴权加固：cookie 兜底（旧 token 方式完全兼容） ============
 const authHard = require('./auth-hardening');
@@ -66,7 +72,14 @@ app.get("/loan.html", (req, res, next) => {
 // 必须在 XMAS.mount 之前注册：版本模块用「包装 res.write/res.end」的方式给最终 HTML 补徽标，
 // 而 XMAS 在活动期内会自己读文件并 res.end 掉响应。注册顺序反了，徽标就整期注入不进去。
 const SERVER_VER = require('./server-version');
-SERVER_VER.mount(app, { publicDir: path.join(__dirname, 'public'), rootDir: __dirname });
+SERVER_VER.mount(app, {
+  publicDir: path.join(__dirname, 'public'),
+  rootDir: __dirname,
+  // [2026-12-29] 只有持有效会话的请求才拿到完整运维信息（pid/指纹/文件 mtime）。
+  // 这里必须走 hasOwnProperty 语义：tokens 已是空原型字典，但 state.tokens 不是。
+  verifyToken: (tk) => Object.prototype.hasOwnProperty.call(tokens, tk) ||
+    !!(state.tokens && Object.prototype.hasOwnProperty.call(state.tokens, tk)),
+});
 
 // 圣诞装饰注入（12/22–12/28，北京时间）。放在超管守卫之后：
 // 未授权请求已在上游被 403 截走，绝不会被这里绕过鉴权直接吐出 HTML。
@@ -92,31 +105,37 @@ const LOBSTER_FILE = path.join(__dirname, 'lobster.json');
 const INTEL_FILE = path.join(__dirname, 'intel.json');
 const FOOD_FILE = path.join(__dirname, 'food.json');
 function loadFood() {
-  try { return JSON.parse(fs.readFileSync(FOOD_FILE, 'utf8')); }
-  catch { return { inventory: {}, recipes: {} }; }
+  // [2026-12-29] inventory/recipes 以 userId 为键 → 空原型
+  try {
+    const d = SEC.deepNull(JSON.parse(fs.readFileSync(FOOD_FILE, 'utf8'))) || {};
+    d.inventory = SEC.nullDict(d.inventory || {});
+    d.recipes = SEC.nullDict(d.recipes || {});
+    return d;
+  }
+  catch { return { inventory: SEC.nullDict(), recipes: SEC.nullDict() }; }
 }
 function saveFood(data) {
   try { fs.writeFileSync(FOOD_FILE, JSON.stringify(data, null, 2)); } catch {}
 }
 let foodData = loadFood();
-if (!foodData.inventory) foodData.inventory = {};
-if (!foodData.recipes) foodData.recipes = {};
+if (!foodData.inventory) foodData.inventory = SEC.nullDict();
+if (!foodData.recipes) foodData.recipes = SEC.nullDict();
 
 function loadIntel() {
-  try { return JSON.parse(fs.readFileSync(INTEL_FILE, 'utf8')); }
+  try { return SEC.deepNull(JSON.parse(fs.readFileSync(INTEL_FILE, 'utf8'))); }
   catch { return []; }
 }
 function saveIntel(data) {
   try { fs.writeFileSync(INTEL_FILE, JSON.stringify(data, null, 2)); } catch {}
 }
 let intelData = loadIntel();
-let intelCooldowns = {};
-let storyCooldowns = {};
+let intelCooldowns = SEC.nullDict();
+let storyCooldowns = SEC.nullDict();  // 键是 userId(可来自注册输入), 必须空原型
 
 const MARKET_FILE = path.join(__dirname, 'market.json');
 
 function loadMarket() {
-  try { return JSON.parse(fs.readFileSync(MARKET_FILE, 'utf8')); }
+  try { return SEC.deepNull(JSON.parse(fs.readFileSync(MARKET_FILE, 'utf8'))); }
   catch { return { listings: [], tips: [] }; }
 }
 function saveMarket(data) {
@@ -130,18 +149,23 @@ const ORANGE_DEFAULT = 0;         // 新用户不送橘子，由超管发放
 const ORANGE_MAX = 1000000;       // 单人余额上限 100 万（含打赏/市场收入）
 
 function loadLobster() {
-  try { return JSON.parse(fs.readFileSync(LOBSTER_FILE, 'utf8')); }
-  catch { return { superAdminSecret: null, balances: {}, history: [] }; }
+  // [2026-12-29] balances 以 userId 为键 → 空原型
+  try {
+    const d = SEC.deepNull(JSON.parse(fs.readFileSync(LOBSTER_FILE, 'utf8'))) || {};
+    d.balances = SEC.nullDict(d.balances || {});
+    return d;
+  }
+  catch { return { superAdminSecret: null, balances: SEC.nullDict(), history: [] }; }
 }
 function saveLobster(data) {
   try { fs.writeFileSync(LOBSTER_FILE, JSON.stringify(data, null, 2)); } catch {}
 }
 let lobsterData = loadLobster();
-let inviteCodes = {}; // { code: { createdAt, expiresAt } }
+let inviteCodes = SEC.nullDict(); // { code: { createdAt, expiresAt } }
 if (!lobsterData.superAdminSecret) {
   lobsterData.superAdminSecret = crypto.randomBytes(16).toString('hex');
 }
-if (!lobsterData.balances) lobsterData.balances = {};
+if (!lobsterData.balances) lobsterData.balances = SEC.nullDict();
 if (!lobsterData.history) lobsterData.history = [];
 saveLobster(lobsterData);
 
@@ -166,20 +190,28 @@ function getBalance(userId) {
     bal.oranges = bal.tradeable + bal.bound;
     saveLobster(lobsterData);
   }
+  // [2026-12-29] 自愈：若历史上被写入过 NaN/Infinity(见金额守卫)，读回时纠正
+  for (const f of ['tradeable', 'bound', 'totalSpent']) {
+    if (!Number.isFinite(bal[f])) { bal[f] = 0; saveLobster(lobsterData); }
+  }
   // 确保 oranges 始终等于 tradeable + bound
   bal.oranges = bal.tradeable + bal.bound;
   return bal;
 }
 // 增加绑定橘子（免费获得）
 function addBoundOrange(userId, amount) {
+  // [2026-12-29 安全加固] amount 可能来自 inv[用户键] 之类的查表(原型键会取到函数,
+  //   乘算得 NaN)，一旦写入就永久毒化余额。这里做有限性 + 范围守卫。
+  if (!Number.isFinite(amount)) { console.warn('[安全] addBoundOrange 拒绝非法金额:', amount, userId); return getBalance(userId); }
   const bal = getBalance(userId);
-  bal.bound = Math.max(0, bal.bound + amount);
+  bal.bound = Math.max(0, Math.min(ORANGE_MAX, bal.bound + amount));
   bal.oranges = bal.tradeable + bal.bound;
   saveLobster(lobsterData);
   return bal;
 }
 // 增加非绑定橘子（充值获得）
 function addTradeableOrange(userId, amount) {
+  if (!Number.isFinite(amount)) { console.warn('[安全] addTradeableOrange 拒绝非法金额:', amount, userId); return getBalance(userId); }
   const bal = getBalance(userId);
   bal.tradeable = Math.min(ORANGE_MAX, Math.max(0, bal.tradeable + amount));
   bal.oranges = bal.tradeable + bal.bound;
@@ -188,6 +220,7 @@ function addTradeableOrange(userId, amount) {
 }
 // 扣减橘子：优先扣绑定橘子，不足再扣非绑定；返回实际扣减总额
 function deductOrange(userId, amount) {
+  if (!Number.isFinite(amount) || amount <= 0) { console.warn('[安全] deductOrange 拒绝非法金额:', amount, userId); return 0; }
   const bal = getBalance(userId);
   let remain = amount;
   // 先扣绑定
@@ -211,8 +244,8 @@ const BOARD_FILE = path.join(__dirname, 'board.json');
 // 白板：strokes 是笔画数组（最多 1000 笔）
 // undoneStack：用户ID -> 被撤销的笔画栈（用于重做）
 let board = { strokes: [] };
-let boardUndone = {};  // { userId: [stroke, ...] }
-try { board = JSON.parse(fs.readFileSync(BOARD_FILE, 'utf8')); } catch {}
+let boardUndone = SEC.nullDict();  // { userId: [stroke, ...] }
+try { board = SEC.deepNull(JSON.parse(fs.readFileSync(BOARD_FILE, 'utf8'))); } catch {}
 if (!board.strokes) board.strokes = [];
 
 let boardDirty = false;
@@ -230,20 +263,25 @@ const LIST_ICON_DIR = path.join(__dirname, 'public', 'list-icons');
 if (!fs.existsSync(LIST_ICON_DIR)) fs.mkdirSync(LIST_ICON_DIR, { recursive: true });
 
 function loadLists() {
-  try { return JSON.parse(fs.readFileSync(LISTS_FILE, 'utf8')); }
-  catch { return { lists: {} }; }
+  // [2026-12-29] lists 以清单 id 为键 → 空原型
+  try {
+    const d = SEC.deepNull(JSON.parse(fs.readFileSync(LISTS_FILE, 'utf8'))) || {};
+    d.lists = SEC.nullDict(d.lists || {});
+    return d;
+  }
+  catch { return { lists: SEC.nullDict() }; }
 }
 function saveLists(data) {
   try { fs.writeFileSync(LISTS_FILE, JSON.stringify(data, null, 2)); } catch {}
 }
 let listData = loadLists();
-if (!listData.lists) listData.lists = {};
+if (!listData.lists) listData.lists = SEC.nullDict();
 
 const OBS_FILE = path.join(__dirname, 'observations.json');
 const MEMORY_FILE = path.join(__dirname, 'memory.json');
 
 function loadMemories() {
-  try { return JSON.parse(fs.readFileSync(MEMORY_FILE, 'utf8')); }
+  try { return SEC.deepNull(JSON.parse(fs.readFileSync(MEMORY_FILE, 'utf8'))); }
   catch { return []; }
 }
 function saveMemories() {
@@ -278,7 +316,7 @@ function getMemoryHint() {
 }
 
 function loadObservations() {
-  try { return JSON.parse(fs.readFileSync(OBS_FILE, 'utf8')); }
+  try { return SEC.deepNull(JSON.parse(fs.readFileSync(OBS_FILE, 'utf8'))); }
   catch { return []; }
 }
 
@@ -308,7 +346,7 @@ function getObsHint() {
 
 const WRITINGS_FILE = path.join(__dirname, 'writings.json');
 function loadWritings() {
-  try { return JSON.parse(fs.readFileSync(WRITINGS_FILE, 'utf8')); }
+  try { return SEC.deepNull(JSON.parse(fs.readFileSync(WRITINGS_FILE, 'utf8'))); }
   catch { return []; }
 }
 function saveWritings(data) {
@@ -318,8 +356,9 @@ let writingsData = loadWritings();
 
 const MONEY_LEDGER_FILE = path.join(__dirname, 'money-ledger.json');
 function loadMoneyLedger() {
-  try { return JSON.parse(fs.readFileSync(MONEY_LEDGER_FILE, 'utf8')); }
-  catch { return {}; } // { username: [ {id, type, amount, note, time} ] }
+  // [2026-12-29] 以 username 为键 → 空原型
+  try { return SEC.nullDict(SEC.deepNull(JSON.parse(fs.readFileSync(MONEY_LEDGER_FILE, 'utf8')))); }
+  catch { return SEC.nullDict(); } // { username: [ {id, type, amount, note, time} ] }
 }
 function saveMoneyLedger(data) {
   try { fs.writeFileSync(MONEY_LEDGER_FILE, JSON.stringify(data, null, 2)); } catch {}
@@ -327,9 +366,18 @@ function saveMoneyLedger(data) {
 let moneyLedgerData = loadMoneyLedger();
 
 let state = loadState();
-let tokens = Object.assign({}, state.tokens || {});
-pinnedMessages = state.pinnedMessages || {};
-let tokenTimes = Object.assign({}, state.tokenTimes || {});
+// [2026-12-29 P0 修复] tokens / tokenTimes 必须是空原型字典：
+//   全站都是 `const username = tokens[req.headers.authorization]` 作为鉴权闸门，
+//   普通 {} 继承 Object.prototype，于是 Authorization: constructor 能取到一个
+//   函数(真值)，直接越过 `if (!username) return 401`。
+//   同理 state.users[username] 也不能碰原型链(注册时 username=constructor 可造
+//   出「永远存在且 isAdmin 未定义」的幽灵账号，并污染真实 Object.prototype)。
+let tokens = SEC.nullDict(state.tokens || {});
+for (const k of Object.keys(tokens)) { // 只保留合法会话键，洗掉历史上可能写进原型的脏东西
+  if (!/^[0-9a-f]{32,96}$/i.test(k)) delete tokens[k];
+}
+pinnedMessages = SEC.nullDict(state.pinnedMessages || {});
+let tokenTimes = SEC.nullDict(state.tokenTimes || {});
 let saveStateTimer = null;
 
 if (!state.adminSecret) {
@@ -378,7 +426,7 @@ setupAdmin(app, { tokens, tokenTimes, state, pinnedMessages, getBalance, saveSta
 
 // ============ 食材交易行 ============
 const setupMarket = require('./market-router');
-setupMarket(app, { tokens, state, foodData, saveFood, getBalance, saveLobster, lobsterData });
+setupMarket(app, { tokens, state, foodData, saveFood, getBalance, saveLobster, lobsterData, addBoundOrange, deductOrange });
 
 
 
@@ -445,7 +493,7 @@ setupLobsterRunner(app, {
   callAI,
   config,
 });
-let nameToSockets = {};
+let nameToSockets = SEC.nullDict();  // 键是用户名(用户可控), [2026-12-29] 空原型
 
 // ============ 粉笔（刮粉笔/兑换/泼粉笔致盲） ============
 // 必须挂在这里: ① nameToSockets 已声明; ② 早于 /api/history 路由注册(脱敏中间件要先跑)
@@ -454,7 +502,7 @@ const chalk = setupChalk(app, io, {
   tokens, state, getBalance, saveLobster, lobsterData, nameToSockets,
 });
 
-let userMsgCounts = {};
+let userMsgCounts = SEC.nullDict(); // 键是频道名(可来自 create_channel), [2026-12-29] 空原型
 let isChecking = false;
 
 let chatState = {
@@ -466,28 +514,32 @@ let chatState = {
 };
 
 function loadState() {
+  // [2026-12-29 P0 修复] 所有以用户可控名为键的映射表一律空原型，
+  //   覆盖 users / histories / channelMeta / pinnedMessages。
+  //   (histories['constructor'] 会被 ensureChannel 当成真频道建出来。)
   try {
     const raw = fs.readFileSync(DATA_FILE, 'utf8');
     const parsed = JSON.parse(raw);
     return {
-      users: parsed.users || {},
+      users: SEC.nullDict(parsed.users || {}),
       channels: parsed.channels || ['日常'],
-    channelMeta: parsed.channelMeta || {},
-      histories: parsed.histories || {},
+      channelMeta: SEC.nullDict(parsed.channelMeta || {}),
+      histories: SEC.nullDict(parsed.histories || {}),
       adminSecret: parsed.adminSecret || null,
-      tokens: parsed.tokens || {},
-      tokenTimes: parsed.tokenTimes || {},
-      pinnedMessages: parsed.pinnedMessages || {},
+      tokens: SEC.nullDict(parsed.tokens || {}),
+      tokenTimes: SEC.nullDict(parsed.tokenTimes || {}),
+      pinnedMessages: SEC.nullDict(parsed.pinnedMessages || {}),
     };
   } catch {
     return {
-      users: {},
+      users: SEC.nullDict(),
       channels: ['日常'],
-      histories: { '日常': [] },
+      histories: SEC.nullDict({ '日常': [] }),
+      channelMeta: SEC.nullDict(),
       adminSecret: null,
-      tokens: {},
-      tokenTimes: {},
-      pinnedMessages: {},
+      tokens: SEC.nullDict(),
+      tokenTimes: SEC.nullDict(),
+      pinnedMessages: SEC.nullDict(),
     };
   }
 }
@@ -516,7 +568,11 @@ function _slimMsg(m) {
   for (const k in m) {
     const val = m[k];
     if (val === null || val === undefined) continue;
-    if (typeof val === 'object' && !Array.isArray(val) && val.constructor === Object && Object.keys(val).length === 0) continue;
+    // [2026-12-29] 数据对象现在可能是空原型(deepNull)，不能再读 val.constructor
+    if (typeof val === 'object' && !Array.isArray(val) && Object.getPrototypeOf(val) !== null
+        && val.constructor === Object && Object.keys(val).length === 0) continue;
+    if (typeof val === 'object' && !Array.isArray(val) && Object.getPrototypeOf(val) === null
+        && Object.keys(val).length === 0) continue;
     o[k] = val;
   }
   return o;
@@ -602,11 +658,47 @@ const upload = multer({
 
 function pushMessage(channel, name, text, options = {}) {
   const senderUser = state.users[name];
+  // [2026-12-29 安全加固] 附件 url / 经纬度 / 短文本在这里统一净化：
+  //   socket 的 image/file/audio/location_message 直接信任客户端传的 url,
+  //   而前端渲染只做 escapeAttr(不拦 javascript:), CSP script-src 又带
+  //   'unsafe-inline' —— 一条 javascript: 链接被点到就是同源任意 JS。
+  //   合法附件 url 只有 /uploads/ /avatars/ /stickers/ 这类站内前缀。
+  if (options.url !== undefined) {
+    const safe = SEC.msgUrlSafe(options.url);
+    if (safe === null) { console.warn('[安全] 丢弃非法消息附件 url:', String(options.url).slice(0, 60)); return null; }
+    options.url = safe;
+  }
+  if (options.lat !== undefined || options.lng !== undefined) {
+    const la = SEC.coord(options.lat, -90, 90), ln = SEC.coord(options.lng, -180, 180);
+    if (la === null || ln === null) { console.warn('[安全] 丢弃非法坐标消息'); return null; }
+    options.lat = la; options.lng = ln;
+  }
+  if (options.place !== undefined) options.place = SEC.text(options.place, 120);
+  if (options.fileName !== undefined) options.fileName = SEC.text(options.fileName, 200);
+  if (options.poll && options.poll.question !== undefined) options.poll.question = SEC.text(options.poll.question, 200);
+  if (options.dish) {
+    options.dish.name = SEC.text(options.dish.name, 60);
+    options.dish.desc = SEC.text(options.dish.desc, 200);
+    // ingredients 前端是 m.dish.ingredients.join(' + ') 裸拼进 innerHTML,
+    // 必须限死成后端自己的食材表键(emoji), 不能信请求体。
+    if (Array.isArray(options.dish.ingredients)) {
+      let allow = null;
+      try { allow = Object.keys(FOOD_DICT); } catch (e) { allow = null; } // FOOD_DICT 声明在本函数之后
+      options.dish.ingredients = options.dish.ingredients
+        .filter(e => typeof e === 'string' && (!allow || allow.indexOf(e) !== -1)).slice(0, 20);
+    } else {
+      options.dish.ingredients = [];
+    }
+  }
+  // [2026-12-29] 正文限长: 此前 pushMessage 不限制长度, 而 express.json 允许 1MB,
+  //   单频道历史又有 2000 条上限 → 最坏 ~2GB 常驻内存 + data.json 同步膨胀,
+  //   注册账号即可打爆进程(pm2 反复重启, 全站不可用)。
+  const safeText = SEC.text(text, 2000) || '';
   const msg = {
     id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
     userId: senderUser ? senderUser.id : null,
     name,
-    text: text || '',
+    text: safeText,
     time: Date.now(),
     channel,
     kind: options.kind || 'user',
@@ -660,6 +752,12 @@ app.post('/api/register', authHard.rateLimitAuth, (req, res) => {
   const { username, password, inviteCode } = req.body || {};
   if (!username || !password) return res.json({ ok: false, msg: '用户名和密码不能为空' });
   if (username.length > 20 || password.length < 6) return res.json({ ok: false, msg: '用户名最多 20 字，密码至少 6 位' });
+  // [2026-12-29 安全加固] 用户名会作为 state.users 的键、并被拼进 DM 频道名:
+  //   - 原型链键(constructor/toString/__proto__…)一律拒绝;
+  //   - 含 '|' / ':' 能伪造出别人的私聊频道名, 同样拒绝。
+  if (PROTO_KEYS.has(String(username)) || !/^[\w\u4e00-\u9fa5.\-]{1,20}$/.test(String(username))) {
+    return res.json({ ok: false, msg: '用户名只能包含中英文、数字、下划线、点或短横线' });
+  }
   if (state.users[username]) return res.json({ ok: false, msg: '用户名已存在' });
 
   // 邀请途径拦截：非法码=无邀请；同网(含伪造不了的可信 IP)=403 拒绕
@@ -823,7 +921,11 @@ app.post('/api/client-error', (req, res) => {
 
 app.post('/api/forgot-password', authHard.rateLimitAuth, (req, res) => {
   const { username } = req.body || {};
-  if (!state.users[username]) return res.json({ ok: false, msg: '用户不存在' });
+  // [2026-12-29 安全加固] 1) 存在与否都回同一句话, 否则这是个免登录的用户名枚举接口;
+  //   2) username 直接参与 DM 频道名拼接, 原型键/含 | : 的名字必须挡掉。
+  if (PROTO_KEYS.has(String(username)) || /[|:]/.test(String(username)) || !state.users[username]) {
+    return res.json({ ok: true, msg: '申请已发送给管理员，请等待回复' });
+  }
   const adminName = Object.keys(state.users).find(n => state.users[n].isSuperAdmin) || 'mac';
   const channel = 'DM:' + [username, adminName].sort().join('|');
   if (!state.channels.includes(channel)) {
@@ -874,7 +976,7 @@ app.post('/api/verify', (req, res) => {
 
 app.post('/api/device/say', (req, res) => {
   const { key, channel, name, text } = req.body || {};
-  if (!config.DEVICE_API_KEY || key !== config.DEVICE_API_KEY) return res.status(403).json({ ok: false, msg: '密钥错误' });
+  if (!config.DEVICE_API_KEY || !SEC.safeEqual(String(key || ''), config.DEVICE_API_KEY)) return res.status(403).json({ ok: false, msg: '密钥错误' });
   if (!channel || !name || !text) return res.status(400).json({ ok: false, msg: '缺少参数' });
   if (!ensureChannel(channel)) return res.status(400).json({ ok: false, msg: '频道不存在' });
 
@@ -885,7 +987,7 @@ app.post('/api/device/say', (req, res) => {
 
 app.get('/api/device/channels', (req, res) => {
   const { key } = req.query;
-  if (!config.DEVICE_API_KEY || key !== config.DEVICE_API_KEY) return res.status(403).json({ ok: false, msg: '密钥错误' });
+  if (!config.DEVICE_API_KEY || !SEC.safeEqual(String(key || ''), config.DEVICE_API_KEY)) return res.status(403).json({ ok: false, msg: '密钥错误' });
   res.json({ ok: true, channels: state.channels });
 });
 
@@ -936,7 +1038,7 @@ app.get('/api/search', (req, res) => {
 
 app.get('/api/device/latest', (req, res) => {
   const { key, channel, since } = req.query;
-  if (!config.DEVICE_API_KEY || key !== config.DEVICE_API_KEY) return res.status(403).json({ ok: false });
+  if (!config.DEVICE_API_KEY || !SEC.safeEqual(String(key || ''), config.DEVICE_API_KEY)) return res.status(403).json({ ok: false });
   if (!channel || !ensureChannel(channel)) return res.status(400).json({ ok: false });
   const sinceTs = Number(since) || 0;
   const list = state.histories[channel].filter(m => m.time > sinceTs);
@@ -1062,7 +1164,10 @@ app.post('/api/market', (req, res) => {
     title: String(title).slice(0, 30),
     desc: String(desc || '').slice(0, 300),
     price: Number(price),
-    image: image || null,
+    // [2026-12-29] image 直接来自请求体，此前原样入库并在 market.html 渲染:
+    //   外链图片 = 跟踪像素(暴露同学 IP/UA)，javascript:/data: = 潜在注入面。
+    //   与消息附件同口径：只收站内上传前缀。
+    image: (image ? SEC.msgUrlSafe(image) : null),
     acceptBound: acceptBound !== false,
     time: Date.now(),
     sold: false,
@@ -1219,10 +1324,10 @@ app.post('/api/food/cook', async (req, res) => {
   const { ingredients, saltScore, soyScore } = req.body || {};
   if (!ingredients || ingredients.length === 0) return res.json({ ok: false, msg: '请选择食材' });
 
-  const inv = foodData.inventory[user.id] || {};
+  const inv = foodData.inventory[user.id] || SEC.nullDict();
   
   // 校验食材够不够
-  const counts = {};
+  const counts = SEC.nullDict();
   ingredients.forEach(i => counts[i] = (counts[i] || 0) + 1);
   for (const emoji in counts) {
     if (!inv[emoji] || inv[emoji] < counts[emoji]) {
@@ -1327,7 +1432,7 @@ app.get('/api/food/inventory', (req, res) => {
     if (!user) return res.status(401).json({ ok: false, msg: '用户不存在' });
     
     // 防御性获取
-    let inv = {};
+    let inv = SEC.nullDict();
     if (foodData && foodData.inventory && foodData.inventory[user.id]) {
       inv = foodData.inventory[user.id];
     }
@@ -1348,7 +1453,7 @@ app.post('/api/food/sell', (req, res) => {
   const count = Math.max(0, Math.floor(Number(req.body && req.body.count) || 0));
   if (count <= 0) return res.json({ ok: false, msg: '数量不合法' });
   
-  const inv = foodData.inventory[user.id] || {};
+  const inv = foodData.inventory[user.id] || SEC.nullDict();
   if (!inv[emoji] || inv[emoji] < count) return res.json({ ok: false, msg: '数量不足' });
   
   // 映射卖价
@@ -1358,8 +1463,13 @@ app.post('/api/food/sell', (req, res) => {
     '🥦': 4, '🍄': 4, '🍪': 4, '🌽': 3, '🥚': 2, '🧅': 2,
     '🥒': 2, '🥔': 5, '🥬': 2, '🌿': 1, '🫚': -20
   };
-  const unitPrice = prices[emoji] || 1;
+  // [2026-12-29] emoji 是用户可控短串：必须先确认真的是合法食材 emoji，
+  //   再取价；否则 constructor/valueOf 之类会命中函数/原型值。
+  if (!Object.prototype.hasOwnProperty.call(FOOD_DICT, emoji)) return res.json({ ok: false, msg: '未知食材' });
+  const unitPrice = Object.prototype.hasOwnProperty.call(prices, emoji) ? Number(prices[emoji]) : 1;
+  if (!Number.isFinite(unitPrice)) return res.json({ ok: false, msg: '价格不合法' });
   const total = unitPrice * count;
+  if (!Number.isFinite(total) || total > 100000) return res.json({ ok: false, msg: '结算金额不合法' });
   
   inv[emoji] -= count;
   if (inv[emoji] <= 0) delete inv[emoji];
@@ -1397,7 +1507,7 @@ app.post('/api/food/eat-lobster', (req, res) => {
   const user = state.users[username];
   if (!user) return res.status(401).json({ ok: false, msg: '用户不存在' });
 
-  const inv = foodData.inventory[user.id] || {};
+  const inv = foodData.inventory[user.id] || SEC.nullDict();
   if (!inv['🦞'] || inv['🦞'] <= 0) {
     return res.json({ ok: false, msg: '你没有 🦞，跑 10 次龙虾任务才能获得' });
   }
@@ -1517,7 +1627,7 @@ function applyPrize(user, prize) {
     addBoundOrange(uid, prize.value);
     saveLobster(lobsterData);
   } else if (prize.foodEmoji) {
-    if (!foodData.inventory[uid]) foodData.inventory[uid] = {};
+    if (!foodData.inventory[uid]) foodData.inventory[uid] = SEC.nullDict();
     const inv = foodData.inventory[uid];
     inv[prize.foodEmoji] = (inv[prize.foodEmoji] || 0) + 1;
     saveFood(foodData);
@@ -1622,7 +1732,7 @@ app.post('/api/food/loot', (req, res) => {
   const info = FOOD_DICT[r] || { name: '未知食材', score: 0 };
   const emoji = r === '🥩2' ? '🥩' : r;  // 🥩2 是羊肉占位，库存按 🥩 存
 
-  if (!foodData.inventory[user.id]) foodData.inventory[user.id] = {};
+  if (!foodData.inventory[user.id]) foodData.inventory[user.id] = SEC.nullDict();
   const inv = foodData.inventory[user.id];
   inv[emoji] = (inv[emoji] || 0) + 1;
   saveFood(foodData);
@@ -1702,7 +1812,7 @@ app.post('/api/hotpot/grab', (req, res) => {
   const user = state.users[username];
   
   // 存入食材库存
-  if (!foodData.inventory[user.id]) foodData.inventory[user.id] = {};
+  if (!foodData.inventory[user.id]) foodData.inventory[user.id] = SEC.nullDict();
   const inv = foodData.inventory[user.id];
   inv[item.emoji] = (inv[item.emoji] || 0) + 1;
   saveFood(foodData);
@@ -1971,7 +2081,9 @@ io.on('connection', (socket) => {
       socket.emit('error_msg', '你被禁言了');
       return;
     }
-    pushMessage(channel, name, '', { kind: 'user', type: 'audio', url, duration: Number(duration) || null });
+    if (!pushMessage(channel, name, '', { kind: 'user', type: 'audio', url, duration: Number(duration) || null })) {
+      socket.emit('error_msg', '语音链接不合法，未发送');
+    }
   });
 
   socket.on('image_message', ({ url }) => {
@@ -1982,7 +2094,9 @@ io.on('connection', (socket) => {
       socket.emit('error_msg', '你被禁言了');
       return;
     }
-    pushMessage(channel, name, '', { kind: 'user', type: 'image', url });
+    if (!pushMessage(channel, name, '', { kind: 'user', type: 'image', url })) {
+      socket.emit('error_msg', '图片链接不合法，未发送');
+    }
   });
 
   socket.on('file_message', ({ url, fileName, fileSize }) => {
@@ -1993,7 +2107,9 @@ io.on('connection', (socket) => {
       socket.emit('error_msg', '你被禁言了');
       return;
     }
-    pushMessage(channel, name, '', { kind: 'user', type: 'file', url, fileName, fileSize });
+    if (!pushMessage(channel, name, '', { kind: 'user', type: 'file', url, fileName, fileSize })) {
+      socket.emit('error_msg', '文件链接不合法，未发送');
+    }
   });
 
   socket.on('location_message', ({ lat, lng, place }) => {
@@ -2004,7 +2120,9 @@ io.on('connection', (socket) => {
       socket.emit('error_msg', '你被禁言了');
       return;
     }
-    pushMessage(channel, name, '', { kind: 'user', type: 'location', lat, lng, place });
+    if (!pushMessage(channel, name, '', { kind: 'user', type: 'location', lat, lng, place })) {
+      socket.emit('error_msg', '坐标不合法，未发送');
+    }
   });
 
   // ============ 白板 ============
@@ -2026,7 +2144,10 @@ io.on('connection', (socket) => {
 
   socket.on('create_channel', ({ name: rawName, type, password, allowedUsers } = {}) => {
     const nm = String(rawName || '').trim();
-    if (!nm || nm.length > 20 || isDmChannel(nm)) return;
+    // [2026-12-29 安全加固] 频道名是 histories/channelMeta/userMsgCounts 的键:
+    //   原型键会被 ensureChannel 当成"已存在的频道", 含 '|' 则能伪造 DM: 前缀
+    //   频道名绕过私聊权限判定。
+    if (!nm || nm.length > 20 || isDmChannel(nm) || PROTO_KEYS.has(nm) || nm.indexOf('|') !== -1) return;
     if (state.channels.includes(nm)) return;
     state.channels.push(nm);
     state.histories[nm] = [];
@@ -2115,7 +2236,7 @@ io.on('connection', (socket) => {
 
 // ============ 英文情报局 ============
 let enIntelData = [];
-try { enIntelData = JSON.parse(fs.readFileSync(path.join(__dirname, 'intel-en.json'), 'utf8')); } catch { enIntelData = []; }
+try { enIntelData = SEC.deepNull(JSON.parse(fs.readFileSync(path.join(__dirname, 'intel-en.json'), 'utf8'))); } catch { enIntelData = []; }
 
 async function fetchEnglishNews() {
   try {
@@ -2191,7 +2312,7 @@ function handleCommand(socket, text) {
   if (!user) { socket.emit('error_msg', '你的账号数据异常，请重新登录'); return; }
 
   if (cmd === 'admin') {
-    if (args[0] === state.adminSecret) {
+    if (SEC.safeEqual(String(args[0] || ''), String(state.adminSecret || ''))) {
       user.isAdmin = true;
       saveState();
       socket.emit('system', '你已成为管理员');
@@ -2224,7 +2345,7 @@ function handleCommand(socket, text) {
   }
 
   if (cmd === 'admin2') {
-    if (args[0] === lobsterData.superAdminSecret) {
+    if (SEC.safeEqual(String(args[0] || ''), String(lobsterData.superAdminSecret || ''))) {
       user.isSuperAdmin = true;
       saveState();
       socket.emit('system', '你已成为超级管理员');
@@ -2610,7 +2731,7 @@ function channelsFor(username) {
 }
 // REST 读历史/搜索的频道权限：私聊仅限双方；私密频道仅限 allowedUsers / 管理员 / 当次会话验过密码的人
 // passwordVerifiedChannels: { username: Set(channel) }，由 verify_channel_password 记录
-const passwordVerifiedChannels = {};
+const passwordVerifiedChannels = SEC.nullDict();
 function canReadChannel(username, ch) {
   if (isDmChannel(ch)) return dmAllowed(ch, username);
   const meta = state.channelMeta && state.channelMeta[ch];
@@ -2679,14 +2800,19 @@ app.use((err, req, res, next) => {
 // ============ 情报局 KPI ============
 const INTEL_MEMBERS_FILE = path.join(__dirname, 'intel-members.json');
 function loadIntelMembers() {
-  try { return JSON.parse(fs.readFileSync(INTEL_MEMBERS_FILE, 'utf8')); }
-  catch { return { members: {}, lastSettleDate: null }; }
+  // [2026-12-29] members 以 userId 为键 → 空原型
+  try {
+    const d = SEC.deepNull(JSON.parse(fs.readFileSync(INTEL_MEMBERS_FILE, 'utf8'))) || {};
+    d.members = SEC.nullDict(d.members || {});
+    return d;
+  }
+  catch { return { members: SEC.nullDict(), lastSettleDate: null }; }
 }
 function saveIntelMembers(d) {
   try { fs.writeFileSync(INTEL_MEMBERS_FILE, JSON.stringify(d, null, 2)); } catch {}
 }
 let intelMembers = loadIntelMembers();
-if (!intelMembers.members) intelMembers.members = {};
+if (!intelMembers.members) intelMembers.members = SEC.nullDict();
 
 // 欠账锁：余额 < 0 时禁止花钱/转出
 function debtLocked(userId) {
@@ -2923,7 +3049,7 @@ const setupSnakeRouter = require('./snake-router');
 setupSnakeRouter(io, {});
 // ============ 食材峡谷多人对战 ============
 const setupFpsRouter = require('./fps-router');
-setupFpsRouter(app, io, { tokens, state, getBalance, deductOrange, addTradeableOrange, saveLobster, lobsterData });
+setupFpsRouter(app, io, { tokens, state, getBalance, deductOrange, addTradeableOrange, addBoundOrange, saveLobster, lobsterData });
 // ============ 屏幕共享直播 ============
 const setupScreenShare = require('./screen-share-router');
 setupScreenShare(io);

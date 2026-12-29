@@ -1,12 +1,13 @@
 // ============ 留言墙 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 const crypto = require('crypto');
 
 module.exports = function setupWall(app, ctx) {
   const { tokens, state, io } = ctx;
   const FILE = path.join(__dirname, 'wall.json');
-  function load() { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return []; } }
+  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return []; } }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let wallData = load();
 

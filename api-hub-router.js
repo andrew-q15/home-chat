@@ -1,11 +1,12 @@
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupApiHub(app, ctx) {
   const API_FILE = path.join(__dirname, 'api-hub.json');
   
   function loadApis() {
-    try { return JSON.parse(fs.readFileSync(API_FILE, 'utf8')); } catch { return []; }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(API_FILE, 'utf8'))); } catch { return []; }
   }
   function saveApis(data) {
     try { fs.writeFileSync(API_FILE, JSON.stringify(data, null, 2)); } catch {}

@@ -20,6 +20,7 @@
 //   - 未接橘子支付（无经济利益 → 脚本抢赢没有收益）；若要加赌注需同时启用
 //     最小反应时下限，见文末注释。
 const crypto = require('crypto');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 const path = require('path');
 
@@ -35,7 +36,7 @@ module.exports = function setupSpeedDuel(io, ctx) {
   let store = load();
   function load() {
     try {
-      const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+      const d = SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8')));
       if (d && d.stats) return d;
     } catch (e) { /* 首次运行 */ }
     return { stats: {} };

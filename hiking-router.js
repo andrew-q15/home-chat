@@ -1,4 +1,5 @@
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupHiking(app, ctx) {
@@ -9,7 +10,7 @@ module.exports = function setupHiking(app, ctx) {
     const username = ctx.tokens[req.headers.authorization];
     if (!username) return res.status(401).json({ ok: false });
     let data = {};
-    try { data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch {}
+    try { data = SEC.deepNull(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); } catch {}
     res.json({ ok: true, items: data[username] || [] });
   });
 
@@ -22,7 +23,7 @@ module.exports = function setupHiking(app, ctx) {
     if (!items.length) return res.json({ ok: false, msg: '请先添加装备' });
 
     let data = {};
-    try { data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch {}
+    try { data = SEC.deepNull(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); } catch {}
     data[username] = items;
     try { fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2)); } catch {}
 

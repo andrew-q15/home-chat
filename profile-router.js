@@ -1,5 +1,6 @@
 // ============ 个人主页 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupProfile(app, ctx) {
@@ -12,28 +13,28 @@ module.exports = function setupProfile(app, ctx) {
       const path = require('path');
       const quizFile = path.join(__dirname, 'quiz.json');
       if (fs.existsSync(quizFile)) {
-        const qd = JSON.parse(fs.readFileSync(quizFile, 'utf8'));
+        const qd = SEC.deepNull(JSON.parse(fs.readFileSync(quizFile, 'utf8')));
         stats.quizWins = (qd.history || []).filter(h => h.winner === user.id).length;
       }
       const koiFile = path.join(__dirname, 'koi.json');
       if (fs.existsSync(koiFile)) {
-        const kd = JSON.parse(fs.readFileSync(koiFile, 'utf8'));
+        const kd = SEC.deepNull(JSON.parse(fs.readFileSync(koiFile, 'utf8')));
         stats.koiCount = (kd.today && kd.today.winner === user.id) ? 1 : 0;
       }
       const wishFile = path.join(__dirname, 'wishes.json');
       if (fs.existsSync(wishFile)) {
-        const wd = JSON.parse(fs.readFileSync(wishFile, 'utf8'));
+        const wd = SEC.deepNull(JSON.parse(fs.readFileSync(wishFile, 'utf8')));
         stats.wishCount = (wd || []).filter(w => w.userId === user.id).length;
         stats.wishGranted = (wd || []).filter(w => w.userId === user.id && w.granted).length;
       }
       const writingsFile = path.join(__dirname, 'writings.json');
       if (fs.existsSync(writingsFile)) {
-        const wd2 = JSON.parse(fs.readFileSync(writingsFile, 'utf8'));
+        const wd2 = SEC.deepNull(JSON.parse(fs.readFileSync(writingsFile, 'utf8')));
         stats.novelCount = (wd2 || []).filter(w => w.author === user.username && w.isPublished).length;
       }
       const achFile = path.join(__dirname, 'achievements.json');
       if (fs.existsSync(achFile)) {
-        const ad = JSON.parse(fs.readFileSync(achFile, 'utf8'));
+        const ad = SEC.deepNull(JSON.parse(fs.readFileSync(achFile, 'utf8')));
         const mine = ad[user.id] || {};
         stats.achievementCount = Object.keys(mine).length;
         stats.maxedCount = Object.values(mine).filter(v => v === 4).length;

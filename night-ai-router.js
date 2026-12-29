@@ -1,5 +1,6 @@
 // ============ 夜间 AI 调度框架 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupNightAI(app, ctx) {
@@ -11,7 +12,7 @@ module.exports = function setupNightAI(app, ctx) {
   const OUT_DIR = path.join(__dirname, 'night-outputs');
   if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR);
 
-  function load() { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return { tasks: [], history: [] }; } }
+  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return { tasks: [], history: [] }; } }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let data = load();
   if (!data.tasks) data.tasks = [];
@@ -38,7 +39,7 @@ module.exports = function setupNightAI(app, ctx) {
 
       const outFile = path.join(OUT_DIR, task.outputFile);
       let outData = [];
-      try { outData = JSON.parse(fs.readFileSync(outFile, 'utf8')); } catch {}
+      try { outData = SEC.deepNull(JSON.parse(fs.readFileSync(outFile, 'utf8'))); } catch {}
       if (!Array.isArray(outData)) outData = [];
       outData.unshift({ time: Date.now(), task: task.id, items: lines });
       if (outData.length > 100) outData = outData.slice(0, 100);

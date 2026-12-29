@@ -1,14 +1,15 @@
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const express = require('express');
 const crypto = require('crypto');
 
 module.exports = function setupMarket(app, ctx) {
-  const { tokens, state, foodData, saveFood, getBalance, saveLobster, lobsterData } = ctx;
+  const { tokens, state, foodData, saveFood, getBalance, saveLobster, lobsterData, addBoundOrange } = ctx;
   
   // 全局交易行数据：必须落盘，否则重启后「已扣食材、货架没了」
   const FOOD_MARKET_FILE = path.join(__dirname, 'food-market.json');
   function loadFoodMarket() {
-    try { const d = JSON.parse(fs.readFileSync(FOOD_MARKET_FILE, 'utf8')); return Array.isArray(d) ? d : []; }
+    try { const d = SEC.deepNull(JSON.parse(fs.readFileSync(FOOD_MARKET_FILE, 'utf8'))); return Array.isArray(d) ? d : []; }
     catch (e) { return []; }
   }
   function saveFoodMarket() {
@@ -29,7 +30,10 @@ module.exports = function setupMarket(app, ctx) {
     const { emoji, price } = req.body || {};
     const p = Number(price);
     
-    if (!foodData.inventory[user.id] || !foodData.inventory[user.id][emoji]) {
+    // [2026-12-29] emoji 用户可控 → 用 hasOwnProperty 显式判定，杜绝原型/继承值当作库存
+    if (!foodData.inventory[user.id] ||
+        !Object.prototype.hasOwnProperty.call(foodData.inventory[user.id], emoji) ||
+        !(Number(foodData.inventory[user.id][emoji]) > 0)) {
       return res.json({ ok: false, msg: '你没有这个食材' });
     }
     if (isNaN(p) || p <= 0) return res.json({ ok: false, msg: '价格不合法' });
@@ -70,7 +74,7 @@ module.exports = function setupMarket(app, ctx) {
 
     // 扣钱加食材
     buyerBal.oranges -= item.price;
-    if (!foodData.inventory[user.id]) foodData.inventory[user.id] = {};
+    if (!foodData.inventory[user.id]) foodData.inventory[user.id] = SEC.nullDict();
     foodData.inventory[user.id][item.emoji] = (foodData.inventory[user.id][item.emoji] || 0) + 1;
     
     // 卖家收钱
@@ -100,13 +104,19 @@ module.exports = function setupMarket(app, ctx) {
       '🥦': 5, '🍄': 5, '🍪': 4, '🌽': 3, '🥚': 2, '🧅': 2,
       '🥒': 2, '🥔': 2, '🥬': 1, '🌿': 1, '🫚': 0
     };
-    const earn = prices[emoji] || 1;
+    // [2026-12-29 安全加固] prices 是本文件里的普通字面量对象(不经 deepNull),
+    //   emoji 来自请求体: prices['constructor'] 会取到 Object 构造函数,
+    //   `|| 1` 判空失效, 随后 bal.oranges += 函数 → NaN，余额被永久毒化。
+    //   同时余额原本是 `bal.oranges += earn` 直接改总额, 绕开绑定/非绑定双轨口径。
+    if (!Object.prototype.hasOwnProperty.call(prices, emoji)) return res.json({ ok: false, msg: '未知食材' });
+    const earn = Number(prices[emoji]);
+    if (!Number.isFinite(earn) || earn < 0 || earn > 1000) return res.json({ ok: false, msg: '价格不合法' });
 
     foodData.inventory[user.id][emoji]--;
     if (foodData.inventory[user.id][emoji] <= 0) delete foodData.inventory[user.id][emoji];
     
     const bal = getBalance(user.id);
-    bal.oranges += earn;
+    if (earn > 0) addBoundOrange(user.id, earn);
     saveLobster(lobsterData);
     saveFood(foodData);
 

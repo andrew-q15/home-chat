@@ -92,7 +92,7 @@ app.post('/api/admin/food', (req, res) => {
   const a = Number(amount);
   if (isNaN(a)) return res.json({ ok: false, msg: '数量错误' });
 
-  if (!foodData.inventory[target.id]) foodData.inventory[target.id] = {};
+  if (!foodData.inventory[target.id]) foodData.inventory[target.id] = SEC.nullDict();
   const inv = foodData.inventory[target.id];
   inv[emoji] = (inv[emoji] || 0) + a;
   if (inv[emoji] <= 0) delete inv[emoji];

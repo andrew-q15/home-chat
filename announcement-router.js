@@ -1,12 +1,13 @@
 // ============ 公告系统 ============
 const fs = require('fs');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const path = require('path');
 
 const DATA_FILE = path.join(__dirname, 'announcement.json');
 
 function loadData() {
   try {
-    return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    return SEC.deepNull(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')));
   } catch (e) {
     return { announcements: [] };
   }

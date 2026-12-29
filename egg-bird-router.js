@@ -1,5 +1,6 @@
 // ============ 蛋鸟养成系统 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupEggBird(app, ctx) {
@@ -10,7 +11,7 @@ module.exports = function setupEggBird(app, ctx) {
   const GROW_DAYS = 7; // 养7天后成长为成体
 
   function load() {
-    try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); }
     catch { return { birds: {} }; }
   }
   function save(d) {

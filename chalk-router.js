@@ -18,6 +18,7 @@
 //     c) REST /api/history /api/search 返回脱敏内容 —— 刷新页面也绕不过；
 //   - 注意: 这是游戏规则而不是安全边界（改过的客户端仍可抓包看到内容）。
 const fs = require('fs');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const path = require('path');
 
 module.exports = function setupChalk(app, io, ctx) {
@@ -42,7 +43,7 @@ module.exports = function setupChalk(app, io, ctx) {
   // ---- 存取 ----
   let store = load();
   function load() {
-    try { const d = JSON.parse(fs.readFileSync(FILE, 'utf8')); if (d && typeof d === 'object' && !Array.isArray(d)) return d; } catch (e) {}
+    try { const d = SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); if (d && typeof d === 'object' && !Array.isArray(d)) return d; } catch (e) {}
     return {};
   }
   let saveTimer = null;

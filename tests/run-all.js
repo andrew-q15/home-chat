@@ -9,7 +9,8 @@ const os = require('os');
 
 const ROOT = path.join(__dirname, '..');
 // auth-test 会故意触发登录限速，必须放最后，避免锁住其它用例的注册
-const BLOCKING = ['version-test.js', 'novels-test.js', 'market-test.js', 'stats-test.js', 'wall-test.js', 'invite-code-test.js', 'admin-plus-test.js', 'speed-duel-test.js', 'chalk-test.js', 'xmas-test.js'];
+// security-regression-test 放最前：它只注册合法账号、不触发登录限速，避免被后续用例干扰
+const BLOCKING = ['security-regression-test.js', 'version-test.js', 'novels-test.js', 'market-test.js', 'stats-test.js', 'wall-test.js', 'invite-code-test.js', 'admin-plus-test.js', 'speed-duel-test.js', 'chalk-test.js', 'xmas-test.js'];
 const INFO_ONLY = ['socket-test.js', 'auth-test.js'];   // socket: 历史语义漂移; auth: 触发限速放最后
 const PORT = process.env.SMOKE_PORT || '3100';
 

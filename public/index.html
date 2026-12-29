@@ -1774,7 +1774,7 @@ document.addEventListener('dblclick', (e) => {
     });
 
     socket.on('message_deleted', ({ messageId, name }) => {
-      const el = document.querySelector('.msg[data-id="' + messageId + '"]');
+      const el = document.querySelector('.msg[data-id="' + String(messageId || '').replace(/["\\]/g, '') + '"]');
       if (el) el.remove();
       const sys = document.createElement('div');
       sys.className = 'system';
@@ -1793,7 +1793,9 @@ document.addEventListener('dblclick', (e) => {
       var items = Object.keys(data.reactions).map(function(e) {
         var arr = data.reactions[e];
         var mine = arr.indexOf(myName) !== -1 ? ' mine' : '';
-        return '<span class="reaction' + mine + '" onclick="toggleReaction(this, \'' + e + '\')">' + e + ' <span class="count">' + arr.length + '</span></span>';
+        var key = safeEmojiKey(e);           // [2026-12-29] 防历史脏 key 触发存储型 XSS
+        if (!key) return '';
+        return '<span class="reaction' + mine + '" onclick="toggleReaction(this, \'' + escapeAttr(key) + '\')">' + escapeHtml(key) + ' <span class="count">' + arr.length + '</span></span>';
       }).join('');
       var div = document.createElement('div');
       div.className = 'reactions';
@@ -1970,7 +1972,7 @@ document.addEventListener('dblclick', (e) => {
         var claimed = m.claimedBy && Array.isArray(m.claimedBy) && m.claimedBy.indexOf(myName) !== -1;
         var isMine = m.name === myName;
         var rc = m.rarity === 'legendary' ? '#fbbf24' : m.rarity === 'epic' ? '#a855f7' : m.rarity === 'rare' ? '#4a9eff' : '#555';
-        var card = '<div class="msg snack-msg"><div style="background:linear-gradient(135deg,#1a1a2e,#2a1a3e);border:2px solid ' + rc + ';border-radius:12px;padding:14px;margin:8px 0;cursor:pointer;text-align:center" onclick="claimSnackFromChat(this)" data-feedid="' + (m.feedId || '') + '"><div style="font-size:32px;margin-bottom:4px">' + (m.snackEmoji || '🍪') + '</div><div style="font-size:14px;font-weight:bold;color:#fff;margin-bottom:4px">' + (m.snackName || '零食') + '</div><div style="font-size:11px;color:#aaa;margin-bottom:8px">' + (m.rarity || '') + '</div>' + (claimed ? '<div style="font-size:12px;color:#6bcb77">已领取</div>' : isMine ? '<div style="font-size:12px;color:#888">你的分享</div>' : '<div style="font-size:12px;color:#ff6b6b">点击领取</div>') + '</div></div>';
+        var card = '<div class="msg snack-msg"><div style="background:linear-gradient(135deg,#1a1a2e,#2a1a3e);border:2px solid ' + escapeAttr(rc) + ';border-radius:12px;padding:14px;margin:8px 0;cursor:pointer;text-align:center" onclick="claimSnackFromChat(this)" data-feedid="' + escapeAttr(m.feedId || '') + '"><div style="font-size:32px;margin-bottom:4px">' + escapeHtml(m.snackEmoji || '🍪') + '</div><div style="font-size:14px;font-weight:bold;color:#fff;margin-bottom:4px">' + escapeHtml(m.snackName || '零食') + '</div><div style="font-size:11px;color:#aaa;margin-bottom:8px">' + escapeHtml(m.rarity || '') + '</div>' + (claimed ? '<div style="font-size:12px;color:#6bcb77">已领取</div>' : isMine ? '<div style="font-size:12px;color:#888">你的分享</div>' : '<div style="font-size:12px;color:#ff6b6b">点击领取</div>') + '</div></div>';
         addMsg(card);
         if (m.name !== myName && window.triggerNotify) window.triggerNotify(m);
         return;
@@ -2072,7 +2074,7 @@ document.addEventListener('dblclick', (e) => {
       box.innerHTML = data.pinned.map(function(mid) {
         var el = document.querySelector('.msg[data-id="' + mid + '"]');
         var text = el ? (function(b){ var c=b.cloneNode(true); c.querySelectorAll('button,.reactions,.file-link,.loc-link,.tips-display,.reply-quote').forEach(function(n){n.remove();}); return c.textContent.trim().slice(0,50); })(el.querySelector('.bubble')) : '（不在当前视野）';
-        return '<div class="pin-item"><span class="pin-text" onclick="jumpTo(\'' + mid + '\')">📌 ' + escapeHtml(text) + '</span><span class="pin-unpin" onclick="unpinMessage(\'' + mid + '\')">×</span></div>';
+        return '<div class="pin-item"><span class="pin-text" onclick="jumpTo(\'' + escapeAttr(mid) + '\')">📌 ' + escapeHtml(text) + '</span><span class="pin-unpin" onclick="unpinMessage(\'' + escapeAttr(mid) + '\')">×</span></div>';
       }).join('');
     });
 
@@ -2186,7 +2188,7 @@ document.addEventListener('dblclick', (e) => {
 
     if (m.type === 'dish' && m.dish) {
       body = '<div style="background:#fffbe6; border:1px solid #ffe082; padding:10px 15px; border-radius:8px; margin-top:4px;">' +
-        '<div style="font-size:20px; margin-bottom:4px;">' + m.dish.ingredients.join(' + ') + '</div>' +
+        '<div style="font-size:20px; margin-bottom:4px;">' + (Array.isArray(m.dish.ingredients) ? m.dish.ingredients.map(function(x){ return escapeHtml(x); }).join(' + ') : '') + '</div>' +
         '<div style="font-weight:bold; color:#b7791f; font-size:16px;">' + escapeHtml(m.dish.name) + '</div>' +
         '<div style="font-size:12px; color:#666; margin-top:4px;">' + escapeHtml(m.dish.desc) + '</div>' +
       '</div>';
@@ -2236,16 +2238,30 @@ document.addEventListener('dblclick', (e) => {
         body = '<span class="dice-text">🎲 掷出了 <b>' + result + '</b>（' + sides + ' 面）</span>';
       }
     } else if (m.type === 'image' && m.url) {
-      body = '<div class="img-wrap" style="position:relative;display:inline-block"><img loading="lazy" decoding="async" src="' + escapeAttr(m.url) + '" onclick="openLightbox(\'' + escapeAttr(m.url) + '\')"><button class="collect-btn" style="display:none;position:absolute;top:4px;right:4px;background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer" onclick="collectSticker(event, \'' + escapeAttr(m.url) + '\')">收藏</button></div>';
+            var iu = safeMsgUrl(m.url);
+      body = iu
+        ? '<div class="img-wrap" style="position:relative;display:inline-block"><img loading="lazy" decoding="async" src="' + escapeAttr(iu) + '" onclick="openLightbox(\'' + escapeAttr(iu) + '\')"><button class="collect-btn" style="display:none;position:absolute;top:4px;right:4px;background:rgba(0,0,0,0.6);color:#fff;border:none;border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer" onclick="collectSticker(event, \'' + escapeAttr(iu) + '\')">收藏</button></div>'
+        : '<span class="recall-mark">[图片链接不合法，未渲染]</span>';
     } else if (m.type === 'audio' && m.url) {
       var dur = m.duration ? ' <span class="file-size">(' + Math.round(m.duration) + 's)</span>' : '';
-      body = '<div class="audio-msg"><span class="audio-icon">🎤</span>' + dur + '<audio controls src="' + escapeAttr(m.url) + '" preload="none"></audio></div>';
+            var au = safeMsgUrl(m.url);
+      body = au
+        ? '<div class="audio-msg"><span class="audio-icon">🎤</span>' + dur + '<audio controls src="' + escapeAttr(au) + '" preload="none"></audio></div>'
+        : '<span class="recall-mark">[语音链接不合法，未渲染]</span>';
     } else if (m.type === 'file' && m.url) {
       var size = m.fileSize ? ' <span class="file-size">(' + humanSize(m.fileSize) + ')</span>' : '';
-      body = '<a class="file-link" href="' + escapeAttr(m.url) + '" download="' + escapeAttr(m.fileName || 'file') + '">📎 ' + escapeHtml(m.fileName || '文件') + size + '</a>';
+            var fu = safeMsgUrl(m.url);
+      body = fu
+        ? '<a class="file-link" href="' + escapeAttr(fu) + '" download="' + escapeAttr(m.fileName || 'file') + '">📎 ' + escapeHtml(m.fileName || '文件') + size + '</a>'
+        : '<span class="recall-mark">[文件链接不合法，未渲染]</span>';
     } else if (m.type === 'location' && m.lat != null && m.lng != null) {
-      var place = m.place ? escapeHtml(m.place) : (m.lat.toFixed(5) + ', ' + m.lng.toFixed(5));
-      body = '<a class="loc-link" href="https://uri.amap.com/marker?position=' + m.lng + ',' + m.lat + '" target="_blank">📍 ' + place + '</a>';
+            // [2026-12-29] 服务端已净化坐标, 这里再 Number() 一次防历史脏数据拼进 href
+      var la = Number(m.lat), ln = Number(m.lng);
+      if (!isFinite(la) || !isFinite(ln)) { body = '<span class="recall-mark">[位置数据不合法]</span>'; }
+      else {
+        var place2 = m.place ? escapeHtml(String(m.place).slice(0, 120)) : (la.toFixed(5) + ', ' + ln.toFixed(5));
+        body = '<a class="loc-link" href="https://uri.amap.com/marker?position=' + ln + ',' + la + '" target="_blank" rel="noopener noreferrer">📍 ' + place2 + '</a>';
+      }
     } else {
       body = escapeHtml(m.text);
     }
@@ -2282,7 +2298,9 @@ document.addEventListener('dblclick', (e) => {
       var items = Object.keys(m.reactions).map(function(e) {
         var arr = m.reactions[e];
         var mine = arr.indexOf(myName) !== -1 ? ' mine' : '';
-        return '<span class="reaction' + mine + '" onclick="toggleReaction(this, \'' + e + '\')">' + e + ' <span class="count">' + arr.length + '</span></span>';
+        var key = safeEmojiKey(e);           // [2026-12-29] 历史脏 key 直接丢弃
+        if (!key) return '';
+        return '<span class="reaction' + mine + '" onclick="toggleReaction(this, \'' + escapeAttr(key) + '\')">' + escapeHtml(key) + ' <span class="count">' + arr.length + '</span></span>';
       }).join('');
       reactionsHtml = '<div class="reactions">' + items + '</div>';
     }
@@ -2353,6 +2371,17 @@ document.addEventListener('dblclick', (e) => {
   function escapeAttr(s) {
     // [橘域网修复] 补全 & < > ' ，原先只转义双引号，单引号拼 onclick 存在 XSS 面
     return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  // [2026-12-29 安全加固] 附件 url 必须是站内已知前缀。服务端 pushMessage 已拦一次，
+  //   这里是第二道：历史脏数据/旧接口写入的 javascript: 或外链一律不渲染成链接。
+  function safeMsgUrl(u) {
+    const s = String(u == null ? '' : u);
+    return /^\/(uploads|avatars|stickers|system-stickers|list-icons|images|icons|night-outputs)\/[A-Za-z0-9!$&'()*+,\-.:_~%@/]+$/.test(s) ? s : '';
+  }
+  // 表情键: 服务端 SEC.reactionKeySafe 已白名单化, 历史脏 key 仍可能存在 → 渲染前再净化
+  function safeEmojiKey(e) {
+    const s = String(e == null ? '' : e).slice(0, 12);
+    return (!s || /[<>"'`\\/|&$;=(){}\[\]+*?:!\u0000-\u0020]/.test(s)) ? '' : s;
   }
 
   // ============ 启动 ============
@@ -2549,8 +2578,9 @@ document.addEventListener('dblclick', (e) => {
 
   // 点击搜索结果，滚动到那条消息
   window.jumpTo = function(id) {
-    // 先在已加载的消息里找
-    let el = document.querySelector('.msg[data-id="' + id + '"]');
+    // [2026-12-29] id 来自消息数据, 用 CSS.escape 防选择器注入
+    let el = null;
+    try { el = document.querySelector('.msg[data-id="' + (window.CSS && CSS.escape ? CSS.escape(String(id)) : String(id).replace(/["\\]/g, '')) + '"]'); } catch (e) {}
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el.style.transition = 'background 0.3s';

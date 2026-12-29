@@ -1,5 +1,6 @@
 // ============ Orange Network 情报局 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 const crypto = require('crypto');
 
@@ -16,14 +17,14 @@ module.exports = function setupIntel(app, ctx) {
   const INTEL_VALID_SCORE = 4;
   const INTEL_MEMBERS_FILE = path.join(__dirname, 'intel-members.json');
   function loadIntelMembers() {
-    try { return JSON.parse(fs.readFileSync(INTEL_MEMBERS_FILE, 'utf8')); }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(INTEL_MEMBERS_FILE, 'utf8'))); }
     catch { return { members: {}, lastSettleDate: null }; }
   }
   function saveIntelMembers(d) {
     try { fs.writeFileSync(INTEL_MEMBERS_FILE, JSON.stringify(d, null, 2)); } catch (e) {}
   }
   const intelMembers = loadIntelMembers();
-  if (!intelMembers.members) intelMembers.members = {};
+  if (!intelMembers.members) intelMembers.members = SEC.nullDict();
   function getIntelQuota(m) { return 3 + Math.min(5, Math.floor((m && m.level) || 0) / 2 | 0); }
   function todayStr() {
     const d = new Date();
@@ -115,7 +116,7 @@ app.post('/api/intel', async (req, res) => {
   // ============ 情报悬赏（问题托管发放，满意自动付，争议移交超管）============
   const BOUNTY_FILE = path.join(__dirname, 'bounties.json');
   function loadBounties() {
-    try { const d = JSON.parse(fs.readFileSync(BOUNTY_FILE, 'utf8')); if (!Array.isArray(d)) return []; } catch (e) { return []; }
+    try { const d = SEC.deepNull(JSON.parse(fs.readFileSync(BOUNTY_FILE, 'utf8'))); if (!Array.isArray(d)) return []; } catch (e) { return []; }
     return d;
   }
   function saveBounties(d) {

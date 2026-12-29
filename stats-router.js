@@ -1,5 +1,6 @@
 // ============ 老板数据大屏（只读）============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupStats(app, ctx) {
@@ -7,7 +8,7 @@ module.exports = function setupStats(app, ctx) {
   const ROOT = __dirname;
 
   function readJson(name, fallback) {
-    try { return JSON.parse(fs.readFileSync(path.join(ROOT, name), 'utf8')); }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(path.join(ROOT, name), 'utf8'))); }
     catch { return fallback; }
   }
 
@@ -35,7 +36,7 @@ module.exports = function setupStats(app, ctx) {
       if (!who) return res.status(401).json({ ok: false, msg: '未登录' });
       const users = state.users || {};
       const histories = state.histories || {};
-      const balances = (lobsterData && lobsterData.balances) || {};
+      const balances = (lobsterData && lobsterData.balances) || SEC.nullDict();
 
       // 1. 用户 + 在线
       const userTotal = Object.keys(users).length;
@@ -84,7 +85,7 @@ module.exports = function setupStats(app, ctx) {
       // 5. 四支股票
       const stockData = readJson('stock.json', { stocks: {} });
       const stocks = [];
-      const stockMap = stockData.stocks || {};
+      const stockMap = stockData.stocks || SEC.nullDict();
       for (const code in stockMap) {
         const s = stockMap[code] || {};
         stocks.push({

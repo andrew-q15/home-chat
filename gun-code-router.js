@@ -1,5 +1,6 @@
 // ============ 三角洲行动改枪码管理 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupGunCode(app, ctx) {
@@ -7,7 +8,7 @@ module.exports = function setupGunCode(app, ctx) {
   const FILE = path.join(__dirname, 'gun-codes.json');
 
   function load() {
-    try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); }
     catch { return []; }
   }
   function save(data) {

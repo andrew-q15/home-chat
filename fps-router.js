@@ -1,5 +1,7 @@
 module.exports = function setupFpsRouter(app, io, ctx) {
-  const { tokens, state, getBalance, deductOrange, addTradeableOrange, saveLobster, lobsterData } = ctx;
+  // [2026-12-29 修复] 原先本行没解构 addBoundOrange, 但第 253 行击杀掠夺会调用它
+  //   → ReferenceError, 掠夺分支整段抛异常(绑定轨赃物永远发不出去)。
+  const { tokens, state, getBalance, deductOrange, addTradeableOrange, addBoundOrange, saveLobster, lobsterData } = ctx;
 
   // ========== 游戏常量 ==========
   const MAP_WIDTH = 10;

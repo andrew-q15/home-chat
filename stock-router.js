@@ -1,4 +1,5 @@
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupStock(app, ctx) {
@@ -6,7 +7,7 @@ module.exports = function setupStock(app, ctx) {
   
   // 初始化股票数据
   let stockData = {};
-  try { stockData = JSON.parse(fs.readFileSync(STOCK_FILE, 'utf8')); } catch {}
+  try { stockData = SEC.deepNull(JSON.parse(fs.readFileSync(STOCK_FILE, 'utf8'))); } catch {}
 
   if (!stockData.stocks) {
     stockData = {

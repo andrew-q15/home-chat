@@ -1,11 +1,12 @@
 // ============ 今日锦鲤 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupKoi(app, ctx) {
   const { tokens, state, getBalance, saveState, io } = ctx;
   const FILE = path.join(__dirname, 'koi.json');
-  function load() { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return { today: null }; } }
+  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return { today: null }; } }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let koiData = load();
 

@@ -5,6 +5,12 @@ const crypto = require('crypto');
 const multer = require('multer');
 const config = require('./config');
 
+const SEC = require('./sec-hardening');
+// [2026-12-29] 原型链键黑名单(与 server.js 同口径)
+const PROTO_KEYS = new Set(['__proto__','constructor','toString','valueOf','hasOwnProperty',
+  'isPrototypeOf','propertyIsEnumerable','toLocaleString','__defineGetter__','__defineSetter__',
+  '__lookupGetter__','__lookupSetter__','length','name']);
+
 module.exports = function setupUpload(app, ctx) {
   const { tokens, state, saveState, io, broadcastUserUpdate } = ctx;
 
@@ -12,7 +18,7 @@ module.exports = function setupUpload(app, ctx) {
   const OBS_FILE = path.join(__dirname, 'observations.json');
   function addObservation(text) {
     let obs = [];
-    try { obs = JSON.parse(fs.readFileSync(OBS_FILE, 'utf8')); } catch (e) { obs = []; }
+    try { obs = SEC.deepNull(JSON.parse(fs.readFileSync(OBS_FILE, 'utf8'))); } catch (e) { obs = []; }
     if (!Array.isArray(obs)) obs = [];
     obs.push({ time: Date.now(), text: String(text) });
     if (obs.length > 100) obs = obs.slice(-100);
@@ -33,7 +39,22 @@ module.exports = function setupUpload(app, ctx) {
       cb(null, Date.now() + '-' + crypto.randomBytes(4).toString('hex') + ext);
     },
   });
-  const upload = multer({ storage, limits: { fileSize: 500 * 1024 * 1024 } });
+  // [2026-12-29 安全加固] 原实现无 fileFilter: 任何 MIME(含 .html/.svg/.exe)都能落盘。
+  //   uploads 目录虽有 SEC 的去执行化兜底, 但入口就该只收白名单类型。
+  const UP_MIME_PREFIX = ['image/','video/','audio/','application/pdf','application/zip','application/x-zip',
+    'application/msword','application/vnd.ms-excel','application/vnd.powerpoint',
+    'application/vnd.openxmlformats-officedocument','application/json','text/plain','text/csv'];
+  const UP_EXT_DENY = ['.html','.htm','.svg','.xhtml','.js','.mjs','.css','.xml','.swf','.exe','.sh','.bat','.command','.apk','.jar','.php'];
+  const upload = multer({
+    storage,
+    limits: { fileSize: 500 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+      const okMime = UP_MIME_PREFIX.some(m => String(file.mimetype).startsWith(m));
+      const ext = (require('path').extname(file.originalname) || '').toLowerCase();
+      if (!okMime || UP_EXT_DENY.includes(ext)) return cb(new Error('不支持的文件类型'));
+      cb(null, true);
+    },
+  });
   if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 
@@ -69,6 +90,8 @@ app.post('/api/rename', (req, res) => {
   if (!displayName || displayName.length > 20) {
     return res.status(400).json({ ok: false, msg: '名字长度 1-20 字' });
   }
+  // displayName 会进 users_info 供前端查表渲染, 挡掉原型链键
+  if (PROTO_KEYS.has(displayName)) return res.status(400).json({ ok: false, msg: '名字不合法' });
   user.displayName = displayName;
   saveState();
   broadcastUserUpdate(username);
@@ -80,6 +103,8 @@ const avatarStorage = multer.diskStorage({
   filename: (req, file, cb) => {
     const username = tokens[req.headers.authorization];
     const uid = (username && state.users[username] && state.users[username].id) || 'unknown';
+    // [2026-12-29] 强制 .png 后缀: 客户端 MIME 声称 image/png 但文件名可为任意值,
+    //   扩展名必须由服务端定死, 杜绝上传目录里出现可执行/可渲染类型。
     cb(null, uid + '-' + Date.now() + '.png');
   },
 });
@@ -89,12 +114,16 @@ const avatarUpload = multer({
   fileFilter: (req, file, cb) => cb(null, /^image\/(png|jpe?g|gif|webp)$/i.test(file.mimetype)),
 });
 
-app.post('/api/avatar', avatarUpload.single('avatar'), (req, res) => {
-  const token = req.headers.authorization;
-  const username = tokens[token];
-  if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
-  const user = state.users[username];
-  if (!user) return res.status(401).json({ ok: false, msg: '用户不存在' });
+// [2026-12-29 安全加固] 鉴权必须在 multer 之前: 原实现未登录也会先把图片
+//   写进 public/avatars/(文件名 unknown-*.png), 等于开了个匿名写盘口。
+app.post('/api/avatar', (req, res, next) => {
+  const username = tokens[req.headers.authorization];
+  const user = username && state.users[username];
+  if (!user) return res.status(401).json({ ok: false, msg: '未登录' });
+  req.opUser = user;
+  next();
+}, avatarUpload.single('avatar'), (req, res) => {
+  const user = req.opUser;
   if (!req.file) return res.status(400).json({ ok: false, msg: '没有图片' });
 
   // 删掉旧头像文件，避免堆积

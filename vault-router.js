@@ -1,11 +1,12 @@
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupVault(app, ctx) {
   const VAULT_FILE = path.join(__dirname, 'vault.json');
   
   function loadVault() {
-    try { return JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8')); } catch { return []; }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8'))); } catch { return []; }
   }
   function saveVault(data) {
     try { fs.writeFileSync(VAULT_FILE, JSON.stringify(data, null, 2)); } catch {}

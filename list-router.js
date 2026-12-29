@@ -1,5 +1,6 @@
 // ============ 清单系统 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 const crypto = require('crypto');
 const multer = require('multer');
@@ -11,14 +12,14 @@ module.exports = function setupList(app, ctx) {
 
   const LISTS_FILE = path.join(__dirname, 'lists.json');
   function loadLists() {
-    try { return JSON.parse(fs.readFileSync(LISTS_FILE, 'utf8')); }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(LISTS_FILE, 'utf8'))); }
     catch { return { lists: {} }; }
   }
   function saveLists(data) {
     try { fs.writeFileSync(LISTS_FILE, JSON.stringify(data, null, 2)); } catch {}
   }
   let listData = loadLists();
-  if (!listData.lists) listData.lists = {};
+  if (!listData.lists) listData.lists = SEC.nullDict();
 
 // ============ 清单 ============
 function broadcastLists() {

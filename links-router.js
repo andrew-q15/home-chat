@@ -1,5 +1,6 @@
 // ============ 网址分享 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 const crypto = require('crypto');
 
@@ -8,7 +9,7 @@ module.exports = function setupLinks(app, ctx) {
   const LINKS_FILE = path.join(__dirname, 'links.json');
 
   function loadLinks() {
-    try { return JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8')); }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8'))); }
     catch { return []; }
   }
 

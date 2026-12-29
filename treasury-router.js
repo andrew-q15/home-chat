@@ -1,5 +1,6 @@
 // ============ 中央金库（央行）============
 const path = require("path");
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require("fs");
 
 module.exports = function setupTreasury(app, ctx) {
@@ -8,7 +9,7 @@ module.exports = function setupTreasury(app, ctx) {
   function load() {
     const defaults = { oranges: 0, items: {}, stocks: {}, stickers: [], loans: [], receivables: [], history: [] };
     try {
-      const raw = JSON.parse(fs.readFileSync(FILE, "utf8"));
+      const raw = SEC.deepNull(JSON.parse(fs.readFileSync(FILE, "utf8")));
       // 补全缺失字段，防止其他模块写残文件后导致加减操作基于残缺数据
       for (const k of Object.keys(defaults)) {
         if (raw[k] === undefined || raw[k] === null) raw[k] = defaults[k];

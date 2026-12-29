@@ -1,6 +1,7 @@
 // ============ 龙虾桥接层 ============
 // 提供给 home-chat server.js 挂载的路由
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupLobsterBridge(app, ctx) {
@@ -93,7 +94,7 @@ module.exports = function setupLobsterBridge(app, ctx) {
   // ============ 跳蚤市场 ============
 const MARKET_FILE = path.join(__dirname, 'market.json');
 function loadMarket() {
-  try { return JSON.parse(fs.readFileSync(MARKET_FILE, 'utf8')); }
+  try { return SEC.deepNull(JSON.parse(fs.readFileSync(MARKET_FILE, 'utf8'))); }
   catch { return { listings: [] }; }
 }
 function saveMarket(m) {

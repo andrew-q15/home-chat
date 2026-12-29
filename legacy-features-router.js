@@ -13,7 +13,7 @@ module.exports = function setupLegacyFeatures(app, ctx) {
   // ===== 以下为从 server.js 原样搬过来的代码 =====
 const POSTS_FILE = path.join(__dirname, 'posts.json');
 function loadPosts() {
-  try { return JSON.parse(fs.readFileSync(POSTS_FILE, 'utf8')); }
+  try { return SEC.deepNull(JSON.parse(fs.readFileSync(POSTS_FILE, 'utf8'))); }
   catch { return []; }
 }
 function savePosts(data) {
@@ -161,6 +161,7 @@ app.post('/api/fishing/catch', (req, res) => {
 
 // ============ 赛博急救站 API ============
 const multer_doctor = require('multer');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const upload_doctor = multer_doctor({ dest: path.join(__dirname, 'public', 'uploads') });
 
 app.post('/api/doctor/upload', upload_doctor.single('file'), async (req, res) => {

@@ -1,10 +1,11 @@
 // ============ 橘子成就系统（带等级） ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 
 module.exports = function setupAchievement(app, ctx) {
   const ACH_FILE = path.join(__dirname, 'achievements.json');
-  function loadAch() { try { return JSON.parse(fs.readFileSync(ACH_FILE, 'utf8')); } catch { return {}; } }
+  function loadAch() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(ACH_FILE, 'utf8'))); } catch { return {}; } }
   function saveAch(d) { try { fs.writeFileSync(ACH_FILE, JSON.stringify(d, null, 2)); } catch {} }
   let achData = loadAch();
 
@@ -100,26 +101,26 @@ module.exports = function setupAchievement(app, ctx) {
     try {
       const quizFile = path.join(__dirname, 'quiz.json');
       if (fs.existsSync(quizFile)) {
-        const qd = JSON.parse(fs.readFileSync(quizFile, 'utf8'));
+        const qd = SEC.deepNull(JSON.parse(fs.readFileSync(quizFile, 'utf8')));
         const wins = (qd.history || []).filter(h => h.winner === user.id).length;
         stats['daily-quiz'] = wins;
         stats['quiz-master'] = wins;
       }
       const koiFile = path.join(__dirname, 'koi.json');
       if (fs.existsSync(koiFile)) {
-        const kd = JSON.parse(fs.readFileSync(koiFile, 'utf8'));
+        const kd = SEC.deepNull(JSON.parse(fs.readFileSync(koiFile, 'utf8')));
         stats['koi-lucky'] = (kd.today && kd.today.winner === user.id) ? 1 : 0;
       }
       const wishFile = path.join(__dirname, 'wishes.json');
       if (fs.existsSync(wishFile)) {
-        const wd = JSON.parse(fs.readFileSync(wishFile, 'utf8'));
+        const wd = SEC.deepNull(JSON.parse(fs.readFileSync(wishFile, 'utf8')));
         const myWishes = (wd || []).filter(w => w.userId === user.id);
         stats['wish-maker'] = myWishes.length;
         stats['wish-granted'] = myWishes.filter(w => w.granted).length;
       }
       const writingsFile = path.join(__dirname, 'writings.json');
       if (fs.existsSync(writingsFile)) {
-        const wd2 = JSON.parse(fs.readFileSync(writingsFile, 'utf8'));
+        const wd2 = SEC.deepNull(JSON.parse(fs.readFileSync(writingsFile, 'utf8')));
         const myNovels = (wd2 || []).filter(w => w.author === user.username && w.isPublished);
         stats['novel-writer'] = myNovels.length;
         const myCoins = (wd2 || []).reduce((sum, w) => sum + ((w.coins || []).filter(c => c.from === user.username).length), 0);

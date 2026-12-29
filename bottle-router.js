@@ -1,12 +1,13 @@
 // ============ 漂流瓶 ============
 const path = require('path');
+const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 const fs = require('fs');
 const crypto = require('crypto');
 
 module.exports = function setupBottle(app, ctx) {
   const { tokens, state } = ctx;
   const FILE = path.join(__dirname, 'bottles.json');
-  function load() { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return []; } }
+  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return []; } }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let bottles = load();
 
