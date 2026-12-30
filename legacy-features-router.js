@@ -9,12 +9,19 @@ module.exports = function setupLegacyFeatures(app, ctx) {
   const crypto = require('crypto');
   const config = require('./config');
   const callAI = ctx.callAI;
+  // [2026-12-30 修复] SEC 原声明在文件靠后（赛博急救站那一段），
+  // 但下面的 loadPosts() 在它之前就用 SEC.deepNull，且紧接着就被 `let postsData = loadPosts()` 调用
+  // → 模块加载时命中 TDZ（Cannot access 'SEC' before initialization），
+  // 被 center.js 的 try/catch 吞掉 → 整个「补丁块」(图文广场/三角洲/捞鱼场/急救站/橘语) 静默不挂载，
+  // 表现是服务照跑、聊天正常，但这些页的接口全部 404（线上 33efae7 不含该提交，本轮部署会带上）。
+  // 提到函数顶部，早于任何使用点；原处改成注释避免重复声明。
+  const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
 
   // ===== 以下为从 server.js 原样搬过来的代码 =====
 const POSTS_FILE = path.join(__dirname, 'posts.json');
 function loadPosts() {
   try { return SEC.deepNull(JSON.parse(fs.readFileSync(POSTS_FILE, 'utf8'))); }
-  catch { return []; }
+  catch { return SEC.deepNull([]); }
 }
 function savePosts(data) {
   try { fs.writeFileSync(POSTS_FILE, JSON.stringify(data, null, 2)); } catch {}
@@ -161,7 +168,7 @@ app.post('/api/fishing/catch', (req, res) => {
 
 // ============ 赛博急救站 API ============
 const multer_doctor = require('multer');
-const SEC = require('./sec-hardening'); // [2026-12-29] 深空原型化数据加载
+// SEC 已提到文件顶部声明（见 setupLegacyFeatures 开头），此处不再重复 const
 const upload_doctor = multer_doctor({ dest: path.join(__dirname, 'public', 'uploads') });
 
 app.post('/api/doctor/upload', upload_doctor.single('file'), async (req, res) => {

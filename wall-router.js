@@ -7,7 +7,7 @@ const crypto = require('crypto');
 module.exports = function setupWall(app, ctx) {
   const { tokens, state, io } = ctx;
   const FILE = path.join(__dirname, 'wall.json');
-  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return []; } }
+  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return SEC.deepNull([]); } }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let wallData = load();
 

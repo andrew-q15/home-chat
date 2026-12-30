@@ -6,7 +6,7 @@ const fs = require('fs');
 module.exports = function setupFortune(app, ctx) {
   const { tokens, state, callAI, config } = ctx;
   const FILE = path.join(__dirname, 'fortune.json');
-  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return {}; } }
+  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return SEC.deepNull({}); } }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let fortuneData = load();
 

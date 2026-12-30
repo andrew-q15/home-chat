@@ -1,5 +1,9 @@
 // ============ 管理接口 ============
 const crypto = require('crypto');
+// [2026-12-30 修复] 本文件下方 /api/admin/food 里用了 SEC.nullDict()（12-29 加固时引入），
+// 但全文件从没 require 过 SEC → 一旦管理员给「还没有零食库存」的用户发表情，
+// 就 ReferenceError: SEC is not defined，接口 500。这个路径从未被测试覆盖。
+const SEC = require('./sec-hardening');
 
 module.exports = function setupAdmin(app, ctx) {
   const { tokens, state, getBalance, saveState, intelData, foodData, saveFood } = ctx;

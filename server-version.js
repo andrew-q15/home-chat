@@ -45,7 +45,7 @@ function fileStamp(root, rel) {
   try {
     const st = fs.statSync(path.join(root, rel));
     return { exists: true, size: st.size, mtime: Math.round(st.mtimeMs) };
-  } catch (e) { return { exists: false, size: 0, mtime: 0 }; }
+  } catch (e) { return SEC.deepNull({ exists: false, size: 0, mtime: 0 }); }
 }
 
 /** 计算版本信息（进程内缓存：版本随进程重启才会变） */

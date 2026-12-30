@@ -6,7 +6,7 @@ module.exports = function setupVault(app, ctx) {
   const VAULT_FILE = path.join(__dirname, 'vault.json');
   
   function loadVault() {
-    try { return SEC.deepNull(JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8'))); } catch { return []; }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8'))); } catch { return SEC.deepNull([]); }
   }
   function saveVault(data) {
     try { fs.writeFileSync(VAULT_FILE, JSON.stringify(data, null, 2)); } catch {}

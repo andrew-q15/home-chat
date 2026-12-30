@@ -86,7 +86,7 @@ module.exports = function setupDrawGuess(app, ctx) {
   const tokens = ctx.tokens || {};
   const data = readData();
   if (!Array.isArray(data.customWords)) data.customWords = [];
-  if (!data.stats) data.stats = {};
+  if (!data.stats) data.stats = SEC.nullDict();
 
   const room = {
     players: new Map(), drawerId: null, word: '', roundNo: 0, endsAt: 0,

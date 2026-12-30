@@ -10,7 +10,7 @@ module.exports = function setupMarket(app, ctx) {
   const FOOD_MARKET_FILE = path.join(__dirname, 'food-market.json');
   function loadFoodMarket() {
     try { const d = SEC.deepNull(JSON.parse(fs.readFileSync(FOOD_MARKET_FILE, 'utf8'))); return Array.isArray(d) ? d : []; }
-    catch (e) { return []; }
+    catch (e) { return SEC.deepNull([]); }
   }
   function saveFoodMarket() {
     try { fs.writeFileSync(FOOD_MARKET_FILE, JSON.stringify(foodMarket, null, 2)); } catch (e) {}

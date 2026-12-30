@@ -8,7 +8,7 @@ module.exports = function setupQuiz(app, ctx) {
   const QUIZ_FILE = path.join(__dirname, 'quiz.json');
   function loadQuiz() {
     try { return SEC.deepNull(JSON.parse(fs.readFileSync(QUIZ_FILE, 'utf8'))); }
-    catch { return { today: null, history: [] }; }
+    catch { return SEC.deepNull({ today: null, history: [] }); }
   }
   function saveQuiz(d) {
     try { fs.writeFileSync(QUIZ_FILE, JSON.stringify(d, null, 2)); } catch {}

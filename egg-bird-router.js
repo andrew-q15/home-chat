@@ -68,7 +68,7 @@ module.exports = function setupEggBird(app, ctx) {
     try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {}
   }
   let data = load();
-  if (!data.birds) data.birds = {};
+  if (!data.birds) data.birds = SEC.nullDict();
   // 已有存档补换装字段（一次性迁移，不碰 boughtAt/totalFed/debt）
   let migrated = 0;
   Object.keys(data.birds).forEach(u => { if (ensureSkinFields0(data.birds[u])) migrated++; });
@@ -119,8 +119,11 @@ module.exports = function setupEggBird(app, ctx) {
 
   // 获取蛋鸟状态（含成长阶段）
   function getBirdInfo(username) {
+    // [2026-12-30 修复] 必须查自身键：原型键（constructor/toString/__proto__…）会命中 Object.prototype
+    // 上的方法/属性，导致“该用户有蛋鸟”为真——空库或任何情况下都会把方法当记录用。
+    if (typeof username !== 'string' || !Object.prototype.hasOwnProperty.call(data.birds, username)) return null;
     const bird = data.birds[username];
-    if (!bird) return null;
+    if (!bird || typeof bird !== 'object' || !bird.boughtAt) return null;
     settleFeed(username);
     const ageDays = daysSince(bird.boughtAt);
     const grown = ageDays >= GROW_DAYS;
@@ -180,8 +183,11 @@ module.exports = function setupEggBird(app, ctx) {
   app.post('/api/egg-bird/battle', (req, res) => {
     const username = tokens[req.headers.authorization];
     if (!username) return res.status(401).json({ ok: false, msg: '未登录' });
-    const { target } = req.body || {};
-    if (!target || target === username) return res.json({ ok: false, msg: '请选择有效的对手' });
+    const target = (req.body || {}).target;
+    if (!target || typeof target !== 'string' || target === username) return res.json({ ok: false, msg: '请选择有效的对手' });
+    // [2026-12-30] 双重校验：对手必须是「已注册的真实账号」+「确实拥有蛋鸟」。
+    // 光看字典键存在不可靠（原型键 / 数据文件缺失时的回退对象），所以再查 users 表。
+    if (!Object.prototype.hasOwnProperty.call(state.users, target)) return res.json({ ok: false, msg: '对方不存在' });
     const myBird = getBirdInfo(username);
     const enemyBird = getBirdInfo(target);
     if (!myBird) return res.json({ ok: false, msg: '你还没有蛋鸟' });
@@ -192,7 +198,8 @@ module.exports = function setupEggBird(app, ctx) {
     // 养的时间久的获胜
     const winner = myBird.ageDays >= enemyBird.ageDays ? username : target;
     const loser = winner === username ? target : username;
-    const loserBird = data.birds[loser];
+    const loserBird = Object.prototype.hasOwnProperty.call(data.birds, loser) ? data.birds[loser] : null;
+    if (!loserBird) return res.json({ ok: false, msg: '对战异常，请重试' }); // [2026-12-30] 不拿原型方法当记录结算
     const reward = Math.floor((loserBird.totalFed || 0) / 20);
 
     if (reward > 0) {

@@ -8,7 +8,7 @@ module.exports = function setupWish(app, ctx) {
   const FILE = path.join(__dirname, 'wishes.json');
   function load() {
     try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); }
-    catch { return []; }
+    catch { return SEC.deepNull([]); }
   }
   function save(d) {
     try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {}

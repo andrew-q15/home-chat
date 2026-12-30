@@ -95,7 +95,7 @@ module.exports = function setupLobsterBridge(app, ctx) {
 const MARKET_FILE = path.join(__dirname, 'market.json');
 function loadMarket() {
   try { return SEC.deepNull(JSON.parse(fs.readFileSync(MARKET_FILE, 'utf8'))); }
-  catch { return { listings: [] }; }
+  catch { return SEC.deepNull({ listings: [] }); }
 }
 function saveMarket(m) {
   try { fs.writeFileSync(MARKET_FILE, JSON.stringify(m, null, 2)); } catch {}

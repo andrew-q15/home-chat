@@ -84,7 +84,7 @@ button.danger{background:linear-gradient(135deg,#b71c1c,#e53935)}
 (function(){
 var token=localStorage.getItem('token');
 if(!token){location.href='/';return;}
-var USER='';
+// [2026-12-30] 删掉 var USER='';——流路径名由服务端生成，前端不再需要它（配套的拉取已移除）
 var H={Authorization:token};
 function esc(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function $(id){return document.getElementById(id);}
@@ -352,9 +352,9 @@ $('btnCam').onclick=function(){
 $('btnReload').onclick=function(){if(socket)socket.emit('gala_join',{role:isPub?'pub':'view'});loadStatus();};
 
 window.addEventListener('pagehide',stopPub);
-// 用户名（做流路径用）
-fetch('/api/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(r){return r.json();})
-  .then(function(j){USER=j.username||'';}).catch(function(){});
+// [2026-12-30] 删除旧的用户名拉取：流路径名已由服务端 /api/gala/stream 生成
+// （gala-<sha1 前 12 位>，纯 ASCII，避开站内中文用户名两端不一致），
+// 前端不再需要 USER；且该 fetch 本来就没带 Authorization 头，必定 401，是死代码。
 })();
 </script>
 </body>

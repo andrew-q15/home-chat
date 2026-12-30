@@ -11,7 +11,7 @@ module.exports = function setupGarden(app, ctx) {
   function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return { gardens: {} }; } }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let data = load();
-  if (!data.gardens) data.gardens = {};
+  if (!data.gardens) data.gardens = SEC.nullDict();
 
   const SEEDS = ['🥕', '🍅', '🥬', '🥒', '🌽', '🥦', '🍄', '🥔', '🍆'];
   const GROW_MS = 5 * 60 * 1000;

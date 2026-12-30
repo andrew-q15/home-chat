@@ -26,7 +26,7 @@ module.exports = function setupSnacks(app, ctx) {
     const userId = getUserId(req);
     if (!userId) return res.status(401).json({ ok: false, msg: '未登录' });
     const data = loadFood();
-    if (!data.snacks) data.snacks = {};
+    if (!data.snacks) data.snacks = SEC.nullDict();
     const list = Object.values(data.snacks).filter(s => s.owner === userId && !s.sharedToFeed);
     res.json({ ok: true, snacks: list });
   });
@@ -52,7 +52,7 @@ module.exports = function setupSnacks(app, ctx) {
       return res.status(400).json({ ok: false, msg: '该零食不可领取' });
     }
     if (item.claimedBy && item.claimedBy.includes(userId)) return res.status(400).json({ ok: false, msg: '你已经领过了' });
-    if (!data.snacks) data.snacks = {};
+    if (!data.snacks) data.snacks = SEC.nullDict();
     const copy = { ...item, id: 'snack-' + crypto.randomBytes(4).toString('hex'), owner: userId, sharedToFeed: false };
     delete copy.sharedAt; delete copy.claimedBy; delete copy.sharedBy;
     data.snacks[copy.id] = copy;
@@ -97,7 +97,7 @@ module.exports = function setupSnacks(app, ctx) {
       data.inventory[userId][ing]--;
       if (data.inventory[userId][ing] <= 0) delete data.inventory[userId][ing];
     }
-    if (!data.snacks) data.snacks = {};
+    if (!data.snacks) data.snacks = SEC.nullDict();
     const snack = {
       id: 'snack-' + crypto.randomBytes(4).toString('hex'),
       owner: userId,

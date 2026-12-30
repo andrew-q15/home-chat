@@ -9,7 +9,7 @@ module.exports = function setupGunCode(app, ctx) {
 
   function load() {
     try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); }
-    catch { return []; }
+    catch { return SEC.deepNull([]); }
   }
   function save(data) {
     try { fs.writeFileSync(FILE, JSON.stringify(data, null, 2)); } catch {}

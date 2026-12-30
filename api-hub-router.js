@@ -6,7 +6,7 @@ module.exports = function setupApiHub(app, ctx) {
   const API_FILE = path.join(__dirname, 'api-hub.json');
   
   function loadApis() {
-    try { return SEC.deepNull(JSON.parse(fs.readFileSync(API_FILE, 'utf8'))); } catch { return []; }
+    try { return SEC.deepNull(JSON.parse(fs.readFileSync(API_FILE, 'utf8'))); } catch { return SEC.deepNull([]); }
   }
   function saveApis(data) {
     try { fs.writeFileSync(API_FILE, JSON.stringify(data, null, 2)); } catch {}

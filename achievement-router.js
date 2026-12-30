@@ -5,7 +5,7 @@ const fs = require('fs');
 
 module.exports = function setupAchievement(app, ctx) {
   const ACH_FILE = path.join(__dirname, 'achievements.json');
-  function loadAch() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(ACH_FILE, 'utf8'))); } catch { return {}; } }
+  function loadAch() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(ACH_FILE, 'utf8'))); } catch { return SEC.deepNull({}); } }
   function saveAch(d) { try { fs.writeFileSync(ACH_FILE, JSON.stringify(d, null, 2)); } catch {} }
   let achData = loadAch();
 

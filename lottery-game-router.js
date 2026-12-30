@@ -8,7 +8,7 @@ module.exports = function setupLotteryGame(app, ctx) {
   const FILE = path.join(__dirname, 'lottery-game.json');
   function load() {
     try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); }
-    catch { return { current: null, history: [] }; }
+    catch { return SEC.deepNull({ current: null, history: [] }); }
   }
   function save(d) {
     try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {}

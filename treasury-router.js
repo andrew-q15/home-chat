@@ -17,7 +17,7 @@ module.exports = function setupTreasury(app, ctx) {
       // 确保 oranges 是数字
       if (typeof raw.oranges !== "number" || isNaN(raw.oranges)) raw.oranges = 0;
       return raw;
-    } catch { return { ...defaults }; }
+    } catch { return SEC.deepNull({ ...defaults }); }
   }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let treasury = load();

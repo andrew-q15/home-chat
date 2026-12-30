@@ -102,6 +102,7 @@ if (process.env.XMAS_ENABLED === '1') {
   });
 }
 NEWYEAR.mount(app, path.join(__dirname, 'public'));
+console.log('[装饰] 元旦装饰已挂载：北京时间 2026-12-30 00:00 → 2027-01-04 00:00（/api/newyear）');
 
 // ⚠ SEC.hardenStatic 已在文件顶部调过一次（安全头必须比任何会提前 res.end 的中间件早），
 // 这里不要再调，否则 /uploads 的去执行化中间件会被挂两遍。
@@ -130,7 +131,7 @@ function loadFood() {
     d.recipes = SEC.nullDict(d.recipes || {});
     return d;
   }
-  catch { return { inventory: SEC.nullDict(), recipes: SEC.nullDict() }; }
+  catch { return SEC.deepNull({ inventory: SEC.nullDict(), recipes: SEC.nullDict() }); }
 }
 function saveFood(data) {
   try { fs.writeFileSync(FOOD_FILE, JSON.stringify(data, null, 2)); } catch {}
@@ -141,7 +142,7 @@ if (!foodData.recipes) foodData.recipes = SEC.nullDict();
 
 function loadIntel() {
   try { return SEC.deepNull(JSON.parse(fs.readFileSync(INTEL_FILE, 'utf8'))); }
-  catch { return []; }
+  catch { return SEC.deepNull([]); }
 }
 function saveIntel(data) {
   try { fs.writeFileSync(INTEL_FILE, JSON.stringify(data, null, 2)); } catch {}
@@ -154,7 +155,7 @@ const MARKET_FILE = path.join(__dirname, 'market.json');
 
 function loadMarket() {
   try { return SEC.deepNull(JSON.parse(fs.readFileSync(MARKET_FILE, 'utf8'))); }
-  catch { return { listings: [], tips: [] }; }
+  catch { return SEC.deepNull({ listings: [], tips: [] }); }
 }
 function saveMarket(data) {
   try { fs.writeFileSync(MARKET_FILE, JSON.stringify(data, null, 2)); } catch {}
@@ -173,7 +174,7 @@ function loadLobster() {
     d.balances = SEC.nullDict(d.balances || {});
     return d;
   }
-  catch { return { superAdminSecret: null, balances: SEC.nullDict(), history: [] }; }
+  catch { return SEC.deepNull({ superAdminSecret: null, balances: SEC.nullDict(), history: [] }); }
 }
 function saveLobster(data) {
   try { fs.writeFileSync(LOBSTER_FILE, JSON.stringify(data, null, 2)); } catch {}
@@ -287,7 +288,7 @@ function loadLists() {
     d.lists = SEC.nullDict(d.lists || {});
     return d;
   }
-  catch { return { lists: SEC.nullDict() }; }
+  catch { return SEC.deepNull({ lists: SEC.nullDict() }); }
 }
 function saveLists(data) {
   try { fs.writeFileSync(LISTS_FILE, JSON.stringify(data, null, 2)); } catch {}
@@ -300,7 +301,7 @@ const MEMORY_FILE = path.join(__dirname, 'memory.json');
 
 function loadMemories() {
   try { return SEC.deepNull(JSON.parse(fs.readFileSync(MEMORY_FILE, 'utf8'))); }
-  catch { return []; }
+  catch { return SEC.deepNull([]); }
 }
 function saveMemories() {
   try { fs.writeFileSync(MEMORY_FILE, JSON.stringify(memories, null, 2)); } catch {}
@@ -335,7 +336,7 @@ function getMemoryHint() {
 
 function loadObservations() {
   try { return SEC.deepNull(JSON.parse(fs.readFileSync(OBS_FILE, 'utf8'))); }
-  catch { return []; }
+  catch { return SEC.deepNull([]); }
 }
 
 let observations = loadObservations();
@@ -365,7 +366,7 @@ function getObsHint() {
 const WRITINGS_FILE = path.join(__dirname, 'writings.json');
 function loadWritings() {
   try { return SEC.deepNull(JSON.parse(fs.readFileSync(WRITINGS_FILE, 'utf8'))); }
-  catch { return []; }
+  catch { return SEC.deepNull([]); }
 }
 function saveWritings(data) {
   try { fs.writeFileSync(WRITINGS_FILE, JSON.stringify(data, null, 2)); } catch {}
@@ -616,30 +617,38 @@ if (!fs.existsSync(AVATAR_DIR)) fs.mkdirSync(AVATAR_DIR, { recursive: true });
 // ============ 老数据补字段 ============
 for (const uname of Object.keys(state.users)) {
   const u = state.users[uname];
+  if (!u || typeof u !== 'object') { delete state.users[uname]; continue; } // [2026-12-30] 脏账号条目不阻断启动
   if (!u.id) u.id = 'u-' + crypto.randomBytes(4).toString('hex');
   if (!u.displayName) u.displayName = uname;
   if (u.avatar === undefined) u.avatar = null;
   if (!Array.isArray(u.blocked)) u.blocked = [];
 }
 
-// 老消息补 userId（按名字匹配）
-for (const ch of state.channels) {
-  if (!state.histories[ch]) continue;
-  for (const m of state.histories[ch]) {
-    if (!m.userId && m.name && state.users[m.name]) {
-      m.userId = state.users[m.name].id;
+/* [2026-12-30 修复] 启动迁移必须对脏数据宽容。
+   旧写法有两个坑（实测能直接复现）：
+   1) `m.time.toString(36)` 假定每条历史都有数值 time——只要 data.json 里有一条脏记录
+      缺 time，require 阶段就 TypeError，pm2 进入无限重启失败，全站直接不可用；
+   2) 历史上可能出现 null/字符串这类非对象条目，任何 `m.xxx` 都会抛。
+   一条脏数据不该升级成全站宕机，所以先统一洗一道，再补字段，最后只存一次。 */
+{
+  let dropped = 0;
+  for (const ch of state.channels) {
+    if (!Array.isArray(state.histories[ch])) { state.histories[ch] = []; continue; }
+    state.histories[ch] = state.histories[ch].filter((m) => {
+      if (m && typeof m === 'object' && !Array.isArray(m)) return true;
+      dropped++; return false;
+    });
+    for (const m of state.histories[ch]) {
+      if (!m.userId && m.name && state.users[m.name]) m.userId = state.users[m.name].id;
+      if (!m.id) {
+        const t = (typeof m.time === 'number' && isFinite(m.time)) ? m.time : Date.now();
+        m.id = t.toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+      }
+      if (typeof m.time !== 'number' || !isFinite(m.time)) m.time = Date.now(); // 下游排序/日期分隔都读 time
     }
   }
-}
-saveState();
-
-
-// 给老消息补 ID（首次启动时执行一次）
-for (const ch of state.channels) {
-  if (!state.histories[ch]) continue;
-  for (const m of state.histories[ch]) {
-    if (!m.id) m.id = m.time.toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-  }
+  if (dropped) console.log('[启动] 历史记录清理：剔除非对象条目 ' + dropped + ' 条（脏数据不再阻断启动）');
+  saveState();
 }
 
 
@@ -2829,7 +2838,7 @@ function loadIntelMembers() {
     d.members = SEC.nullDict(d.members || {});
     return d;
   }
-  catch { return { members: SEC.nullDict(), lastSettleDate: null }; }
+  catch { return SEC.deepNull({ members: SEC.nullDict(), lastSettleDate: null }); }
 }
 function saveIntelMembers(d) {
   try { fs.writeFileSync(INTEL_MEMBERS_FILE, JSON.stringify(d, null, 2)); } catch {}

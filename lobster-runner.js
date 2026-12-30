@@ -1,5 +1,6 @@
 // ============ 龙虾任务运行器 (GLM 版) ============
-const path = require('path');
+const path = require('path');const SEC = require('./sec-hardening'); // [2026-12-30] 空库回退也必须空原型
+
 const fs = require('fs');
 const crypto = require('crypto');
 const { execSync } = require('child_process');
@@ -133,7 +134,7 @@ async function runTask(task, ctx, entry, workDir, opts) {
     try {
       reply = await callAI(config.AI1.url, config.AI1.model, messages, 4096);
     } catch (e) {
-      return { tokens: totalTokens, error: 'AI call failed: ' + e.message };
+      return SEC.deepNull({ tokens: totalTokens, error: 'AI call failed: ' + e.message });
     }
     // 估算 token (粗略: 字符数/2)
     totalTokens += Math.ceil((reply.length + messages.reduce((s,m)=>s+m.content.length,0)) / 2);

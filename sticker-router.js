@@ -14,7 +14,7 @@ if (!fs.existsSync(STICKER_ROOT)) fs.mkdirSync(STICKER_ROOT, { recursive: true }
 const STICKER_META = path.join(__dirname, 'stickers.json');
 function loadStickerMeta() {
   try { return SEC.deepNull(JSON.parse(fs.readFileSync(STICKER_META, 'utf8'))); }
-  catch { return {}; }
+  catch { return SEC.deepNull({}); }
 }
 function saveStickerMeta(m) {
   try { fs.writeFileSync(STICKER_META, JSON.stringify(m, null, 2)); } catch {}
@@ -44,7 +44,7 @@ function listStickerItems(userId, gid) {
       .filter(f => /\.(png|jpg|jpeg|gif|webp)$/i.test(f))
       .sort()
       .map(f => '/stickers/' + userId + '/' + gid + '/' + f);
-  } catch { return []; }
+  } catch { return SEC.deepNull([]); }
 }
 
 // 列出我的贴纸库

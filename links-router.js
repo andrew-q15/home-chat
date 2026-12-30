@@ -10,7 +10,7 @@ module.exports = function setupLinks(app, ctx) {
 
   function loadLinks() {
     try { return SEC.deepNull(JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8'))); }
-    catch { return []; }
+    catch { return SEC.deepNull([]); }
   }
 
   function saveLinks(data) {

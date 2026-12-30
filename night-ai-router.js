@@ -12,7 +12,7 @@ module.exports = function setupNightAI(app, ctx) {
   const OUT_DIR = path.join(__dirname, 'night-outputs');
   if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR);
 
-  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return { tasks: [], history: [] }; } }
+  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch { return SEC.deepNull({ tasks: [], history: [] }); } }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let data = load();
   if (!data.tasks) data.tasks = [];

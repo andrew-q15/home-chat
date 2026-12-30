@@ -8,7 +8,7 @@ module.exports = function setupAuction(app, ctx) {
   const { tokens, state, getBalance, saveLobster, lobsterData, addOrangeLog, io } = ctx;
   if (!ctx.treasury) throw new Error("treasury-router 必须先于 auction-router 挂载");
   const FILE = path.join(__dirname, "auction.json");
-  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, "utf8"))); } catch { return { ongoing: [], history: [] }; } }
+  function load() { try { return SEC.deepNull(JSON.parse(fs.readFileSync(FILE, "utf8"))); } catch { return SEC.deepNull({ ongoing: [], history: [] }); } }
   function save(d) { try { fs.writeFileSync(FILE, JSON.stringify(d, null, 2)); } catch {} }
   let data = load();
   if (!data.ongoing) data.ongoing = [];

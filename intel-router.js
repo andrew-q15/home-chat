@@ -116,8 +116,12 @@ app.post('/api/intel', async (req, res) => {
   // ============ 情报悬赏（问题托管发放，满意自动付，争议移交超管）============
   const BOUNTY_FILE = path.join(__dirname, 'bounties.json');
   function loadBounties() {
-    try { const d = SEC.deepNull(JSON.parse(fs.readFileSync(BOUNTY_FILE, 'utf8'))); if (!Array.isArray(d)) return []; } catch (e) { return []; }
-    return d;
+    // [2026-12-30 修复] 旧写法把 `const d` 声明在 try 块内、却在块外 `return d`，
+    // 作用域不对→ bounties.json 一存在（发过第一条悬赏后）就跳 ReferenceError。
+    // 而本函数在模块加载时就被调用，等于服务器下次重启直接起不来。
+    let d = null;
+    try { d = SEC.deepNull(JSON.parse(fs.readFileSync(BOUNTY_FILE, 'utf8'))); } catch (e) { return SEC.deepNull([]); }
+    return Array.isArray(d) ? d : SEC.deepNull([]);
   }
   function saveBounties(d) {
     try { fs.writeFileSync(BOUNTY_FILE, JSON.stringify(d, null, 2)); } catch (e) {}

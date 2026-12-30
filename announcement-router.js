@@ -9,7 +9,7 @@ function loadData() {
   try {
     return SEC.deepNull(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')));
   } catch (e) {
-    return { announcements: [] };
+    return SEC.deepNull({ announcements: [] });
   }
 }
 
