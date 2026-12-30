@@ -31,6 +31,35 @@ body{background:linear-gradient(135deg,#fff8e1,#ffe0b2,#ffcc80);color:#4e342e;fo
 .battle-select{margin-top:12px}
 .battle-select select{padding:8px 12px;border-radius:10px;border:1px solid #ffb74d;font-size:14px;background:#fff}
 .lore{max-width:520px;width:100%;background:rgba(255,248,225,.9);border-radius:16px;padding:16px 20px;margin-bottom:16px;font-size:13px;line-height:1.8;color:#6d4c41}
+/* ---- 换装 ---- */
+.wardrobe{max-width:520px;width:100%}
+.wardrobe h3{color:#e65100;margin-bottom:6px;font-size:16px}
+.ward-hint{font-size:12px;color:#8d6e63;margin-bottom:12px}
+.skin-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:10px}
+.skin{position:relative;background:rgba(255,255,255,.75);border:2px solid #ffe0b2;border-radius:14px;padding:10px 8px;text-align:center;cursor:pointer;transition:transform .12s}
+.skin:active{transform:scale(.96)}
+.skin.on{border-color:#ff9800;background:#fff3e0;box-shadow:0 2px 10px rgba(255,152,0,.25)}
+.skin.locked{opacity:.72}
+.skin-emoji{font-size:30px;line-height:1.15}
+.skin-name{font-size:12px;font-weight:700;color:#bf360c;margin-top:4px;line-height:1.3;min-height:32px;display:flex;align-items:center;justify-content:center}
+.skin-tag{font-size:11px;color:#8d6e63;margin-top:2px}
+.skin-tag.own{color:#2e7d32}
+.skin-tag.wear{color:#e65100;font-weight:700}
+.badge-limit{position:absolute;top:-7px;right:-4px;background:linear-gradient(135deg,#e91e63,#c2185b);color:#fff;font-size:10px;font-weight:700;padding:2px 7px;border-radius:9px}
+.badge-gone{position:absolute;top:-7px;right:-4px;background:#9e9e9e;color:#fff;font-size:10px;font-weight:700;padding:2px 7px;border-radius:9px}
+.btn-none{width:100%;margin-top:10px;padding:9px;border:1px dashed #ffb74d;background:rgba(255,255,255,.5);border-radius:12px;color:#8d6e63;font-size:13px;cursor:pointer}
+/* 穿戴后的配件叠层 */
+.bird-stage{position:relative;display:inline-block}
+.bird-stage .fx{position:absolute;pointer-events:none;line-height:1;user-select:none}
+.fx-ny{animation:nyglow 1.6s ease-in-out infinite}
+@keyframes nyglow{0%,100%{filter:drop-shadow(0 0 2px #ffd54f)}50%{filter:drop-shadow(0 0 12px #ff8a65)}}
+.fx-heavy .bird-stage{animation:none!important;transform:translateY(3px)}
+.fx-sharp .bird-stage{animation-duration:.9s!important}
+.fx-glow .bird-stage{filter:drop-shadow(0 0 6px #ffb300)}
+.fx-float .bird-stage{animation:hop 1.2s ease-in-out infinite, bob 3s ease-in-out infinite}
+@keyframes bob{0%,100%{margin-top:0}50%{margin-top:-8px}}
+.fx-tired .bird-stage{animation-duration:2.4s!important}
+#foeHint{display:block;font-size:12px;color:#a1887f;margin-top:6px}
 </style><script src="/esc.js"></script>
 </head><body>
 <div class="header"><h1>🐣 蛋鸟养成</h1><a href="/">← 返回</a></div>
@@ -56,6 +85,13 @@ body{background:linear-gradient(135deg,#fff8e1,#ffe0b2,#ffcc80);color:#4e342e;fo
   <div class="msg" id="msgBox"></div>
 </div>
 
+<div class="wardrobe card" id="wardCard" style="display:none">
+  <h3>👘 换装间</h3>
+  <div class="ward-hint" id="wardHint">每套 <b>50🍊</b>，解锁后随便换、不重复收费。</div>
+  <div class="skin-grid" id="skinGrid"></div>
+  <button class="btn-none" onclick="wearSkin(null)">🚿 光着（卸下装扮）</button>
+</div>
+
 <div class="ranking card" id="rankCard">
   <h3>🏆 蛋鸟排行榜</h3>
   <div id="rankList"><span style="color:#aaa">加载中...</span></div>
@@ -65,6 +101,8 @@ body{background:linear-gradient(135deg,#fff8e1,#ffe0b2,#ffcc80);color:#4e342e;fo
 const token=localStorage.getItem('token');
 if(!token)location.href='/';
 let myUser='';
+let SKINS=[], SKIN_LABEL={}, SKIN_PARTS={}, MYOwned=[], MYWear=null, NYon=false;
+const esc=(x)=>String(x==null?'':x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 function showMsg(text,ok){
   const b=document.getElementById('msgBox');
@@ -76,13 +114,17 @@ async function loadMine(){
   const r=await fetch('/api/egg-bird/mine',{headers:{Authorization:token}}).then(r=>r.json());
   if(!r.ok)return;
   // 获取当前用户名
-  try{const u=await fetch('/api/verify',{method:'POST',headers:{Authorization:token}}).then(r=>r.json());myUser=u.user||'';}catch{}
+  // [2026-12-30 修复] /api/verify 返回字段是 username，原先读的是 u.user →
+  //   myUser 恒为 undefined，于是 loadOpponents() 的 `if(u.owner===myUser)` 过滤不掉自己，
+  //   下拉列表第一项其实就是本人；一发起对战就命中服务端 target===username 分支，
+  //   永远提示「请选择有效的对手」。三个字段名一起兼容，杜绝再次错位。
+  try{const u=await fetch('/api/verify',{method:'POST',headers:{Authorization:token}}).then(r=>r.json());myUser=u.username||u.user||u.name||'';}catch{myUser='';}
+  if(!myUser){try{myUser=localStorage.getItem('username')||'';}catch(e){}}
   if(r.bird){
     document.getElementById('noBird').style.display='none';
     document.getElementById('hasBird').style.display='block';
     const b=r.bird;
-    const icon=b.grown?'🐔':'🐣';
-    document.getElementById('birdIcon').textContent=icon;
+    renderBird(b);
     document.getElementById('mainCard').className=b.grown?'card bird-adult':'card';
     let html='';
     html+='<div class="info-row"><span class="label">名字</span><span class="value">'+b.displayName+'</span></div>';
@@ -91,11 +133,90 @@ async function loadMine(){
     html+='<div class="info-row"><span class="label">已消耗橘子</span><span class="value">'+b.totalFed+' 🍊</span></div>';
     if(b.debt>0)html+='<div class="info-row"><span class="label">欠费</span><span class="value" style="color:#c62828">'+b.debt+' 🍊 ⚠️</span></div>';
     document.getElementById('birdInfo').innerHTML=html;
+    document.getElementById('wardCard').style.display='block';
+    loadSkins();
     loadOpponents();
   }else{
     document.getElementById('noBird').style.display='block';
     document.getElementById('hasBird').style.display='none';
+    document.getElementById('wardCard').style.display='none';
   }
+}
+
+// 蛋鸟本体 + 套装配件叠层
+function renderBird(b){
+  const el=document.getElementById('birdIcon');
+  if(!el)return;
+  const body=b.grown?'🐔':'🐣';
+  const skin=b.wearing&&SKIN_PARTS[b.wearing]?SKIN_PARTS[b.wearing]:null;
+  let html='<span>'+esc(body)+'</span>';
+  if(skin){
+    (skin.parts||[]).forEach(p=>{
+      html+='<span class="fx" style="left:calc(50% + '+p.x+'px);top:calc(50% + '+p.y+'px);font-size:'+p.s+'px;transform:translate(-50%,-50%)">'+esc(p.e)+'</span>';
+    });
+  }
+  el.innerHTML=html;
+  const wrap=el.closest('.card')||el;
+  wrap.className=(b.grown?'card bird-adult':'card')+(skin&&skin.aura?(' fx-'+skin.aura):'');
+}
+
+async function loadSkins(){
+  let r;try{r=await fetch('/api/egg-bird/skins',{headers:{Authorization:token}}).then(x=>x.json());}catch(e){return;}
+  if(!r.ok)return;
+  SKINS=r.skins||[];NYon=!!r.nyActive;MYOwned=r.owned||[];MYWear=r.wearing||null;
+  SKIN_LABEL={};SKINS.forEach(k=>{SKIN_LABEL[k.id]=k.name;});
+  try{SKIN_PARTS=(await fetch('/api/egg-bird/skin-parts').then(x=>x.json())).parts||{};}catch(e){}
+  document.getElementById('wardHint').innerHTML=NYon
+    ? '每套 <b>50🍊</b>，解锁后随便换、不重复收费。<b style="color:#c2185b">🎆 元旦限定价 50🍊，1/3 之后绝版。</b>'
+    : '每套 <b>50🍊</b>，解锁后随便换、不重复收费。<span style="color:#9e9e9e">元旦限定已过售卖期。</span>';
+  drawSkins();
+  const mine=await fetch('/api/egg-bird/mine',{headers:{Authorization:token}}).then(x=>x.json()).catch(()=>null);
+  if(mine&&mine.bird)renderBird(mine.bird);
+}
+
+function drawSkins(){
+  const g=document.getElementById('skinGrid');
+  if(!g)return;
+  g.innerHTML=SKINS.map(k=>{
+    const owned=k.owned, can=k.purchasable||owned, wearing=MYWear===k.id;
+    let tag=owned?(wearing?'✔ 穿着中':'已解锁 · 点击穿上'):can?('50🍊 解锁'):'已绝版';
+    return '<div class="skin '+(wearing?'on':'')+(can?'':' locked')+'" data-sid="'+esc(k.id)+'" data-can="'+(can?1:0)+'" title="'+esc(k.desc)+'">'
+      +(k.limited?'<span class="'+(owned||NYon?'badge-limit':'badge-gone')+'">'+(k.limited?'元旦限定':'绝版')+'</span>':'')
+      +'<div class="skin-emoji">'+esc(k.emoji)+'</div>'
+      +'<div class="skin-name">'+esc(k.name)+'</div>'
+      +'<div class="skin-tag '+(owned?'own':'')+(wearing?' wear':'')+'">'+esc(tag)+'</div>'
+      +'</div>';
+  }).join('');
+  g.querySelectorAll('.skin').forEach(el=>{
+    el.onclick=()=>{
+      const id=el.getAttribute('data-sid');
+      const k=SKINS.filter(x=>x.id===id)[0];
+      if(!k)return;
+      if(!k.owned){
+        if(!el.getAttribute('data-can'))return showMsg('这套装扮已经绝版了，买不到了',false);
+        if(!confirm('花 50🍊 解锁「'+k.name+'」？\n'+k.desc+'\n\n解锁后可随时免费更换。'))return;
+        buySkin(id);
+      }else{
+        wearSkin(id);
+      }
+    };
+  });
+}
+
+async function buySkin(id){
+  const r=await fetch('/api/egg-bird/skin/buy',{method:'POST',headers:{Authorization:token,'Content-Type':'application/json'},body:JSON.stringify({id})}).then(x=>x.json()).catch(()=>null);
+  if(!r)return showMsg('网络错误',false);
+  showMsg(r.msg||(r.ok?'解锁成功':'解锁失败'),!!r.ok);
+  if(r.ok){ if(typeof r.oranges==='number'){const e=document.getElementById('cbTotal');if(e)e.textContent=r.oranges;} await loadSkins(); loadRanking(); }
+}
+
+async function wearSkin(id){
+  const r=await fetch('/api/egg-bird/skin/wear',{method:'POST',headers:{Authorization:token,'Content-Type':'application/json'},body:JSON.stringify({id:id||null})}).then(x=>x.json()).catch(()=>null);
+  if(!r||!r.ok)return showMsg((r&&r.msg)||'更换失败',false);
+  MYWear=r.wearing;drawSkins();
+  const b=await fetch('/api/egg-bird/mine',{headers:{Authorization:token}}).then(x=>x.json()).catch(()=>null);
+  if(b&&b.bird)renderBird(b.bird);
+  showMsg(r.msg,true);
 }
 
 async function loadOpponents(){
@@ -103,12 +224,14 @@ async function loadOpponents(){
   if(!r.ok)return;
   const sel=document.getElementById('opponentSelect');
   sel.innerHTML='<option value="">选择对战对手...</option>';
-  (r.ranking||[]).forEach(u=>{
-    if(u.owner===myUser)return;
+  const foe=(r.ranking||[]).filter(u=>u.owner&&u.owner!==myUser);
+  foe.forEach(u=>{
     const opt=document.createElement('option');
-    opt.value=u.owner;opt.textContent=u.displayName+' ('+u.ageDays+'天)';
+    opt.value=u.owner;opt.textContent=u.displayName+' ('+u.ageDays+'天'+(u.wearing&&SKIN_LABEL[u.wearing]?' · '+SKIN_LABEL[u.wearing]:'')+')';
     sel.appendChild(opt);
   });
+  const hint=document.getElementById('foeHint');
+  if(hint) hint.textContent = foe.length===0 ? '目前还没有其他同学养蛋鸟，等有人领养后就能对战了' : '';
 }
 
 async function buyBird(){
@@ -136,11 +259,13 @@ async function loadRanking(){
   let html='';
   list.forEach((u,i)=>{
     const medal=i===0?'🥇':i===1?'🥈':i===2?'🥉':'';
-    html+='<div class="rank-item"><span class="rank-name">'+medal+' '+u.displayName+'</span><span class="rank-age">'+u.ageDays+'天 | 消耗'+u.totalFed+'🍊</span></div>';
+    html+='<div class="rank-item"><span class="rank-name">'+medal+' '+esc(u.displayName)+(u.wearing&&SKIN_LABEL[u.wearing]?' <span style="font-size:12px">'+esc(SKIN_LABEL[u.wearing])+'</span>':'')+'</span><span class="rank-age">'+u.ageDays+'天 | 消耗'+u.totalFed+'🍊</span></div>';
   });
   document.getElementById('rankList').innerHTML=html;
 }
 
+// 本页不引 socket.io（只用了 /esc.js），别人换装靠下面 30s 轮询刷新；
+// 自己换装走 loadSkins() 立即重绘，不需要等轮询。
 loadMine();loadRanking();
 setInterval(()=>{loadMine();loadRanking()},30000);
 </script></body></html>

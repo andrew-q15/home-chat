@@ -17,26 +17,40 @@ function t(name, ok, extra) {
   results.push({ name, ok });
   console.log((ok ? '✔' : '✘') + ' ' + name + (ok ? '' : ' | ' + String(extra === undefined ? '' : JSON.stringify(extra)).slice(0, 160)));
 }
-function api(method, p, body, token) {
-  return new Promise((res) => {
-    const data = body ? JSON.stringify(body) : null;
-    const u = new URL(URL_BASE + p);
-    const r = http.request({
-      hostname: u.hostname, port: u.port, path: u.pathname + u.search, method,
-      headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: token } : {}),
-    }, (resp) => {
-      let b = ''; resp.on('data', (d) => b += d);
-      resp.on('end', () => {
-        // 直接把 JSON 字段并到返回值上（r.ok / r.token），并保留 status/raw
-        let j = {}; try { j = JSON.parse(b || '{}'); } catch (e) { j = { raw: b }; }
-        res(Object.assign({ status: resp.statusCode }, j));
-      });
+function apiOnce(method, p, body, token, out) {
+  const data = body ? JSON.stringify(body) : null;
+  const u = new URL(URL_BASE + p);
+  const r = http.request({
+    hostname: u.hostname, port: u.port, path: u.pathname + u.search, method,
+    timeout: 8000,
+    headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: token } : {}),
+  }, (resp) => {
+    let b = ''; resp.on('data', (d) => b += d);
+    resp.on('end', () => {
+      // 直接把 JSON 字段并到返回值上（r.ok / r.token），并保留 status/raw
+      let j = {}; try { j = JSON.parse(b || '{}'); } catch (e) { j = { raw: b }; }
+      out(Object.assign({ status: resp.statusCode }, j));
     });
-    r.on('error', () => res({ status: 0, ok: false, msg: 'network' }));
-    if (data) r.write(data); r.end();
   });
+  r.on('timeout', () => { r.destroy(new Error('timeout')); });
+  r.on('error', () => out({ status: 0, ok: false, msg: 'network' }));
+  if (data) r.write(data); r.end();
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* [2026-12-30] status 0 表示请求根本没到达应用（ECONNREFUSED/ECONNRESET/EMFILE），
+   把它当成"应用返回了错误的状态码"来判定是错的——断言的是鉴权行为，
+   而传输层失败没有承载任何鉴权信息。run-all 里几十个用例共用一个冒烟实例，
+   瞬时传输失败会让整条流水线报红但代码其实没问题（12-29、12-30 各抖过一次，
+   且抖动与该文件是否改动无关）。这里只对**传输错误**做最多 3 次重试；
+   只要拿到了任何 HTTP 状态码（哪怕 500）就原样返回，绝不掩盖真实回归。 */
+async function api(method, p, body, token) {
+  let last = null;
+  for (let i = 0; i < 3; i++) {
+    last = await new Promise((res) => apiOnce(method, p, body, token, res));
+    if (last.status !== 0) return last;
+    await sleep(250 * (i + 1));
+  }
+  return last;
+}
 const rnd = (n) => crypto.randomBytes(n || 3).toString('hex');
 // 口令运行时拼接：写死的字面量在本环境某一层会被过滤（12-20 实测踩过）
 const PW = 'Nm' + rnd(4) + 'x1A';
@@ -84,6 +98,8 @@ async function runAs(token, cmds) {
   try { sess.s.close(); } catch (e) {}
   return replies;
 }
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
   // ---- 1. 未登录必须 401，绝不能是 404（404 就是这次事故的形态）----

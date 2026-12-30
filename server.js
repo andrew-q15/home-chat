@@ -37,7 +37,8 @@ SEC.guardBodyKeys(app); // [2026-12-29] 拦 req.body/query/params 里的 __proto
 
 // ============ 鉴权加固：cookie 兜底（旧 token 方式完全兼容） ============
 const authHard = require('./auth-hardening');
-const XMAS = require('./xmas-theme'); // 圣诞装饰：活动期外完全透传，不改任何页面文件
+const XMAS = require('./xmas-theme'); // 圣诞装饰（2026 已下线，保留代码备明年复用）
+const NEWYEAR = require('./new-year-theme'); // 元旦装饰：12/30–1/3
 app.use(authHard.cookieAuthFallback);
 
 // ============ Tailscale 身份识别 [安全热修: 默认关闭, 详见 sec-hardening.js] ============
@@ -81,9 +82,26 @@ SERVER_VER.mount(app, {
     !!(state.tokens && Object.prototype.hasOwnProperty.call(state.tokens, tk)),
 });
 
-// 圣诞装饰注入（12/22–12/28，北京时间）。放在超管守卫之后：
-// 未授权请求已在上游被 403 截走，绝不会被这里绕过鉴权直接吐出 HTML。
-XMAS.mount(app, path.join(__dirname, 'public'));
+// ============ 节日装饰注入 ============
+// 都放在超管守卫之后：未授权请求已在上游被 403 截走，绝不会被这里绕过鉴权直接吐出 HTML。
+// 也都放在 SERVER_VER.mount 之前：版本模块用「包装 res.end」补徽标，与注册顺序无关，
+// 但装饰模块是「自己读文件 + res.end」，注册晚了徽标注不进去（12-28 踩过）。
+//
+// [2026-12-30 圣诞下线] 圣诞窗口 12/22–12/28 已过，但**不能只靠日期**：
+//   留着 mount 的话明年 12/22 它会自己复活，和元旦装饰在同一批页面上叠两层。
+//   所以加显式开关，默认关；确有需要再 XMAS_ENABLED=1 打开（或改回日期判定）。
+if (process.env.XMAS_ENABLED === '1') {
+  XMAS.mount(app, path.join(__dirname, 'public'));
+  console.log('[装饰] 圣诞装饰：已按 XMAS_ENABLED=1 重新启用');
+} else {
+  // 保留 /api/xmas 只读端点：老客户端/探测器还在打它，直接 404 会让 probe 误报"线上是旧版"
+  app.get('/api/xmas', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, on: false, retired: true, from: '12-22', to: '12-28', tz: 'Asia/Shanghai',
+      msg: '圣诞装饰已下线，元旦装饰请看 /api/newyear' });
+  });
+}
+NEWYEAR.mount(app, path.join(__dirname, 'public'));
 
 // ⚠ SEC.hardenStatic 已在文件顶部调过一次（安全头必须比任何会提前 res.end 的中间件早），
 // 这里不要再调，否则 /uploads 的去执行化中间件会被挂两遍。
@@ -3061,6 +3079,10 @@ setupScreenShare(io);
 // ============ 网址分享 ============
 const setupLinks = require('./links-router');
 setupLinks(app, { tokens });
+
+// ============ 元旦联欢晚会（12/31 15:00 → 1/2 12:00，视频不中转）============
+const setupGala = require('./gala-router');
+setupGala(app, io, { tokens, state, saveState });
 
 const isAIBusy = () => !!(chatState.running || isChecking);
 const mountAllFeatures = require('./center');

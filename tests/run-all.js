@@ -10,7 +10,7 @@ const os = require('os');
 const ROOT = path.join(__dirname, '..');
 // auth-test 会故意触发登录限速，必须放最后，避免锁住其它用例的注册
 // security-regression-test 放最前：它只注册合法账号、不触发登录限速，避免被后续用例干扰
-const BLOCKING = ['security-regression-test.js', 'version-test.js', 'novels-test.js', 'market-test.js', 'stats-test.js', 'wall-test.js', 'invite-code-test.js', 'admin-plus-test.js', 'speed-duel-test.js', 'chalk-test.js', 'xmas-test.js'];
+const BLOCKING = ['security-regression-test.js', 'version-test.js', 'novels-test.js', 'market-test.js', 'stats-test.js', 'wall-test.js', 'invite-code-test.js', 'admin-plus-test.js', 'speed-duel-test.js', 'chalk-test.js', 'xmas-test.js', 'new-year-test.js'];
 const INFO_ONLY = ['socket-test.js', 'auth-test.js'];   // socket: 历史语义漂移; auth: 触发限速放最后
 const PORT = process.env.SMOKE_PORT || '3100';
 
@@ -24,19 +24,43 @@ const PORT = process.env.SMOKE_PORT || '3100';
     try { fs.copyFileSync(src, path.join(tmp, f)); } catch (e) {}
   }
   fs.cpSync(path.join(ROOT, 'public'), path.join(tmp, 'public'), { recursive: true });
+  /* [2026-12-30 补漏] public 里有 gitignore 但磁盘上真实存在的用户内容目录
+     (avatars/uploads/stickers/list-icons，本机实测 9 个文件约 1MB)。
+     cpSync 会把它们整份搬进冒烟目录——测试里任何按名字/路径删文件的用例
+     都可能作用到真实用户作品上，且每次冒烟都在复制同学照片。
+     这里直接删掉副本；服务端启动时会自动 mkdir 空目录，不影响运行。 */
+  for (const d of ['uploads', 'avatars', 'stickers', 'list-icons', 'night-outputs']) {
+    try { fs.rmSync(path.join(tmp, 'public', d), { recursive: true, force: true }); } catch (e) {}
+  }
   fs.cpSync(path.join(ROOT, 'tests'), path.join(tmp, 'tests'), { recursive: true });
   fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(tmp, 'node_modules'));
   /* fresh 状态文件：必须无条件覆盖。
      [2026-12-28 修复] 原来写的是 `if (!fs.existsSync(...))`，但上面的复制循环已经把
      仓库里的 data.json / lobster.json 一起搬进来了（注释本意是"排除线上数据"），
      于是"隔离冒烟"实际跑在真实数据副本上：测试号会写进同学数据、且用例之间
-     互相影响（本轮 novels-test 的 /admin2 提权就因此在不同批次结果不一致）。 */
+     互相影响（那次 novels-test 的 /admin2 提权就因此在不同批次结果不一致）。
+
+     [2026-12-30 补漏] 上面那次只堵了 5 个文件，而仓库根目录有 30+ 个数据 json
+     同样被复制进来：egg-bird.json 里就有真实同学名（mac / 屈奕辰 / 6号。/ 51号），
+     food.json / garden.json / intel.json / quiz.json / links.json 等同理。
+     本轮新增蛋鸟换装用例时才暴露：断言拿到的是真实存档而不是空库，
+     /admin2 的回复也被前序测试残留的 socket 串扰掩盖。
+     所以改成「先删光所有数据 json，再显式写 FRESH」——白名单式清空，
+     以后再多人加多少数据文件都不会漏。loadX() 全部有 catch 兜底返空值，
+     文件不存在是正常路径，不会报错。 */
+  for (const f of fs.readdirSync(tmp)) {
+    if (!f.endsWith('.json')) continue;
+    if (f === 'package.json' || f === 'package-lock.json') continue;
+    try { fs.rmSync(path.join(tmp, f)); } catch (e) {}
+  }
   const FRESH = {
     'data.json': { users: {}, channels: [], histories: {}, tokens: {} },
     'state.json': { users: {}, channels: [], histories: {} },
     'lobster.json': { balances: {} },
     'money-ledger.json': {},
     'writings.json': [],
+    'gala-rsvp.json': {},          // 晚会报名：新模块，首轮就要空库
+    'egg-bird.json': { birds: {} }, // 换装用例依赖"除测试号外无人养鸟"
   };
   for (const [name, body] of Object.entries(FRESH)) fs.writeFileSync(path.join(tmp, name), JSON.stringify(body));
 

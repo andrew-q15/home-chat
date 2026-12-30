@@ -103,3 +103,4 @@ chalk.json
 tools/probe-report.json
 # 打包时临时写入的版本戳
 COMMIT
+gala-rsvp.json

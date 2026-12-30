@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>🎪 元旦联欢晚会</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:linear-gradient(135deg,#2b0a12,#4a1419,#7a2d12);color:#ffeccf;font-family:-apple-system,"PingFang SC",sans-serif;min-height:100vh;padding:18px;display:flex;flex-direction:column;align-items:center}
+.head{width:100%;max-width:760px;display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.head h1{font-size:21px;color:#ffd54f}
+.head a{color:#ffab91;text-decoration:none;font-size:14px}
+.card{width:100%;max-width:760px;background:rgba(255,255,255,.06);border:1px solid rgba(255,180,90,.28);border-radius:16px;padding:18px;margin-bottom:14px}
+.card h2{font-size:15px;color:#ffcc80;margin-bottom:10px}
+.cdown{font-size:26px;font-weight:900;color:#ffd54f;letter-spacing:1px;font-variant-numeric:tabular-nums;text-align:center;margin:6px 0}
+.sub{text-align:center;font-size:13px;color:#ffccbc;margin-bottom:4px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,textarea{flex:1;min-width:160px;padding:11px 12px;border-radius:10px;border:1px solid rgba(255,180,90,.35);background:rgba(0,0,0,.25);color:#fff;font-size:14px;font-family:inherit;outline:none}
+input::placeholder{color:rgba(255,220,180,.5)}
+button{padding:11px 18px;border:0;border-radius:11px;background:linear-gradient(135deg,#e53935,#fb8c00);color:#fff;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit}
+button:active{transform:scale(.97)}
+button:disabled{opacity:.45;cursor:default}
+button.ghost{background:rgba(255,255,255,.12);color:#ffcc80;font-weight:600}
+button.danger{background:linear-gradient(135deg,#b71c1c,#e53935)}
+.msg{margin-top:10px;padding:9px 12px;border-radius:10px;font-size:13px;display:none}
+.msg.ok{display:block;background:rgba(46,125,50,.35);color:#a5d6a7}
+.msg.err{display:block;background:rgba(198,40,40,.35);color:#ffcabf}
+.lineup{list-style:none;font-size:13px}
+.lineup li{padding:7px 4px;border-bottom:1px dashed rgba(255,180,90,.2);display:flex;justify-content:space-between;gap:10px}
+.lineup li:last-child{border:0}
+.lineup .who{color:#ffd54f;font-weight:700}
+.lineup .act{color:#ffccbc;flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#stage{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.tile{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:4/3}
+.tile video{width:100%;height:100%;object-fit:cover;background:#000}
+.tile .nm{position:absolute;left:6px;bottom:6px;font-size:12px;background:rgba(0,0,0,.6);padding:3px 8px;border-radius:8px}
+.tile .bt{position:absolute;right:6px;top:6px;display:flex;gap:4px}
+.tile .bt button{padding:4px 8px;font-size:11px;border-radius:8px}
+.stat{font-size:12px;color:#bcaaa4}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#9e9e9e;margin-right:5px}
+.dot.on{background:#4caf50;box-shadow:0 0 8px #4caf50;animation:pl 1.4s infinite}
+.dot.pub{background:#ffd54f}
+@keyframes pl{50%{opacity:.45}}
+.hint{font-size:12px;color:#bcaaa4;line-height:1.7;margin-top:8px}
+.pill{font-size:11px;padding:2px 8px;border-radius:9px;background:rgba(255,213,79,.18);color:#ffd54f}
+</style>
+<script src="/esc.js"></script>
+</head>
+<body>
+<div class="head"><h1>🎪 元旦联欢晚会</h1><a href="/">← 返回</a></div>
+
+<div class="card" id="phaseCard">
+  <div class="sub" id="phaseTxt">正在确认活动状态…</div>
+  <div class="cdown" id="countdown">--:--:--</div>
+  <div class="sub stat" id="window"></div>
+</div>
+
+<div class="card">
+  <h2>🙋 报名上节目</h2>
+  <div class="row">
+    <input id="act" maxlength="40" placeholder="你的节目（例如：唱《孤勇者》/ 讲个寒假计划）">
+    <button id="btnSignup">报名</button>
+    <button id="btnQuit" class="ghost">退出节目单</button>
+  </div>
+  <ul class="lineup" id="lineup"></ul>
+  <div class="msg" id="msg"></div>
+</div>
+
+<div class="card" id="videoCard">
+  <h2>📹 视频连线 <span class="pill" id="modePill">检测中…</span></h2>
+  <div class="row" style="margin-bottom:10px">
+    <button id="btnPub">🎤 上台（推流）</button>
+    <button id="btnStop" class="danger" disabled>■ 下台</button>
+    <button id="btnMic" class="ghost">🔇 静音</button>
+    <button id="btnCam" class="ghost">🙈 关摄像头</button>
+    <button id="btnReload" class="ghost">↻ 刷新在线列表</button>
+  </div>
+  <div id="stage"></div>
+  <video id="me" playsinline muted style="display:none;width:100%;max-width:760px;border-radius:12px;margin-top:10px"></video>
+  <div class="hint" id="vhint"></div>
+</div>
+
+<script>
+(function(){
+var token=localStorage.getItem('token');
+if(!token){location.href='/';return;}
+var USER='';
+var H={Authorization:token};
+function esc(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function $(id){return document.getElementById(id);}
+function say(text,ok){var m=$('msg');m.textContent=text;m.className='msg '+(ok?'ok':'err');setTimeout(function(){m.style.display='none';},4200);}
+
+var mode='unknown';          // relay | p2p
+var relayReady=false;        // /api/gala/stream 拿到了 base + 口令
+var creds={publish:null,view:null};
+var streamBase='';
+var localStream=null, peersMap={}, mySid=null, isPub=false;
+var pendingStream=null;      // 已拿到但还没等到服务端分配流名的本地流
+
+// ---------- 活动状态 ----------
+function fmt(ms){
+  if(ms<=0)return '00:00:00';
+  var s=Math.floor(ms/1000),d=Math.floor(s/86400);s%=86400;
+  var h=Math.floor(s/3600);s%=3600;var m=Math.floor(s/60);s%=60;
+  var p=function(x){return(x<10?'0':'')+x;};
+  return (d>0?d+'天 ':'')+p(h)+':'+p(m)+':'+p(s);
+}
+var skew=0, startAt=0, endAt=0, phase='';
+function tick(){
+  var now=Date.now()+skew;
+  if(phase==='before')$('countdown').textContent=fmt(startAt-now);
+  else if(phase==='live')$('countdown').textContent='进行中 · 剩 '+fmt(endAt-now);
+  else $('countdown').textContent='已结束';
+}
+function loadStatus(){
+  fetch('/api/gala/status',{cache:'no-store',headers:H}).then(function(r){return r.json();}).then(function(j){
+    if(!j||!j.ok)return;
+    skew=j.serverTime-Date.now();startAt=j.startAt;endAt=j.endAt;phase=j.phase;
+    var bj=function(ts){var d=new Date(ts+8*3600000);return d.getUTCMonth()+1+'/'+d.getUTCDate()+' '+String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0');};
+    $('window').textContent='北京时间 '+bj(startAt)+' → '+bj(endAt)+' ｜ 已报名 '+(j.count||0)+' 人';
+    if(phase==='before')$('phaseTxt').innerHTML='🎆 晚会还没开始，<b style="color:#ffd54f">周四下午 3 点</b>开演';
+    else if(phase==='live')$('phaseTxt').innerHTML='🔴 <b style="color:#ff8a65">晚会直播中</b>';
+    else $('phaseTxt').innerHTML='🌙 本期晚会已结束，感谢参与';
+    drawLineup(j.lineup||[]);
+    tick();
+  }).catch(function(){});
+}
+function drawLineup(list){
+  var el=$('lineup');
+  if(!list.length){el.innerHTML='<li><span class="stat">节目单还是空的，抢个首发 🎤</span></li>';return;}
+  el.innerHTML=list.map(function(x,i){
+    return '<li><span class="who">'+(i+1)+'. '+esc(x.name)+'</span><span class="act">'+esc(x.act||'（暂未填节目）')+'</span></li>';
+  }).join('');
+}
+setInterval(tick,1000);
+setInterval(loadStatus,20000);
+loadStatus();
+
+$('btnSignup').onclick=function(){
+  fetch('/api/gala/signup',{method:'POST',headers:{Authorization:token,'Content-Type':'application/json'},
+    body:JSON.stringify({act:$('act').value.trim()})}).then(function(r){return r.json();}).then(function(j){
+    say(j.msg||(j.ok?'报名成功':'报名失败'),!!j.ok); if(j.ok){$('act').value='';loadStatus();}
+  }).catch(function(){say('网络错误',false);});
+};
+$('btnQuit').onclick=function(){
+  if(!confirm('把名字从节目单上撤掉？'))return;
+  fetch('/api/gala/quit',{method:'POST',headers:{Authorization:token}}).then(function(r){return r.json();})
+    .then(function(j){say(j.msg||'',!!j.ok);loadStatus();}).catch(function(){say('网络错误',false);});
+};
+
+// ---------- 视频：优先 mac 汇聚(WHIP/WHEP)，否则浏览器直连 ----------
+fetch('/api/gala/stream',{cache:'no-store',headers:{Authorization:token}}).then(function(r){return r.json();}).then(function(j){
+  if(j&&j.ok&&j.relay&&j.base){
+    mode='relay';streamBase=j.base;relayReady=true;creds.publish=j.publish;creds.view=j.view;
+    $('modePill').textContent='mac 汇聚（视频不经阿里云）';
+    // 后端只给「已报名/管理」发推流口令，这里同步禁用按钮，别让人点了才发现不能上台
+    if(!j.mayPublish){$('btnPub').disabled=true;$('btnPub').textContent='先报名才能上台';}
+  }else{mode='p2p';$('modePill').textContent='浏览器直连 P2P';}
+  $('vhint').innerHTML = mode==='relay'
+    ? '当前模式：所有上台同学的画面推到 <b>'+esc(streamBase)+'</b>（mac 主机），别人直接从 mac 看。<br>视频不经过网站服务器；手机走 5G 时需要先装 Tailscale 并加入同一个网络。'
+    : '未配置 mac 汇聚地址，已退回浏览器两两直连：人少时可用，超过 3~4 路同时上台会吃满手机上行。想让 mac 当汇聚点，见 <b>mac-relay/README.md</b>。';
+}).catch(function(){mode='p2p';$('modePill').textContent='浏览器直连 P2P';});
+
+if(typeof io==='undefined'){
+  var sc=document.createElement('script');sc.src='/socket.io/socket.io.js';sc.onload=function(){boot();};sc.onerror=function(){$('vhint').textContent='socket.io 加载失败，视频功能不可用';};
+  document.head.appendChild(sc);
+}else boot();
+
+var socket=null;
+function boot(){
+  socket=io({auth:{token:token},transports:['websocket']});
+  socket.on('connect',function(){mySid=socket.id;socket.emit('gala_join',{role:'view'});});
+  socket.on('gala_joined',function(d){
+    isPub=(d.role==='pub');$('btnPub').disabled=isPub;
+    // 汇聚模式：流名由服务端登记后回传，前端绝不自己拼（否则两端算出不同名字就拉不到流）
+    if(mode==='relay'&&pendingStream&&d.stream){var st=pendingStream;pendingStream=null;startWhip(st,d.stream);}
+    else if(mode==='relay'&&isPub&&!d.stream){say('服务端未下发推流地址（可能还没报名）',false);}
+  });
+  socket.on('gala_error',function(m){say(m,false);});
+  socket.on('gala_system',function(m){/* 可选提示 */ });
+  socket.on('gala_peers',function(list){peersMap={};list.forEach(function(p){if(p.sid!==mySid)peersMap[p.sid]=p;});drawStage(list);});
+  socket.on('gala_signal',function(d){onSignal(d.from,d.payload).catch(function(){});});
+  socket.on('disconnect',function(){$('stage').innerHTML='<div class="stat">连接断开，正在重连…</div>';});
+}
+
+function drawStage(list){
+  var stage=$('stage');
+  var others=(list||[]).filter(function(p){return p.sid!==mySid&&(p.role==='pub'||p.cam);});
+  if(!others.length){stage.innerHTML='<div class="stat">暂时没人上台。你是第一个的话，点上面「🎤 上台」。</div>';return;}
+  var html='';
+  others.forEach(function(p){
+    html+='<div class="tile" data-sid="'+esc(p.sid)+'" data-stream="'+esc(p.stream||'')+'">'
+      +'<video autoplay playsinline controls muted></video>'
+      +'<span class="nm"><span class="dot '+(p.cam?'on':'')+'"></span>'+esc(p.name)+(p.role==='host'?' 🏮台本':'')+'</span>'
+      +'<span class="bt"><button class="ghost act-watch">'+(mode==='relay'?'连接':'观看')+'</button></span></div>';
+  });
+  stage.innerHTML=html;
+  stage.querySelectorAll('.tile').forEach(function(tile){
+    var sid=tile.getAttribute('data-sid');
+    var b=tile.querySelector('.act-watch');
+    if(mode==='relay'){
+      // 汇聚模式：直接从 mac 拉这一路，不等用户点（点一次即拉一次会重复建 PC）
+      if(tile.getAttribute('data-live')!=='1'){tile.setAttribute('data-live','1');whepPlay(tile,sid,b);}
+    }else{
+      b.onclick=function(){startWatch(sid,tile.querySelector('video'),b);};
+    }
+  });
+}
+
+function startWatch(sid,vEl,btn){
+  if(mode==='relay'){ // 汇聚模式下直连拉不到别人（别人在推 mac），提示改用上台
+    say('汇聚模式下点画面即可，无需逐个连接',true);return;
+  }
+  if(!navigator.mediaDevices||!window.RTCPeerConnection){say('此浏览器不支持 WebRTC',false);return;}
+  var pc=new RTCPeerConnection({iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']}]});
+  pc.ontrack=function(e){vEl.srcObject=e.streams[0];vEl.play().catch(function(){});};
+  pc.addTransceiver('video',{direction:'recvonly'});
+  pc.addTransceiver('audio',{direction:'recvonly'});
+  btn.textContent='连接中…';btn.disabled=true;
+  pc.createOffer().then(function(o){return pc.setLocalDescription(o).then(function(){return o;});})
+    .then(function(o){socket.emit('gala_signal',{to:sid,payload:{type:'offer',sdp:o.sdp}});})
+    .catch(function(){btn.textContent='重试';btn.disabled=false;say('发起连接失败',false);});
+  if(btn)btn.textContent='等待对方…';
+  window['__pc_'+sid]=pc;
+}
+
+function onSignal(from,payload){
+  if(!payload)return;
+  if(payload.type==='offer'){
+    if(!localStream)throw new Error('no-local-stream');   // 只有上台者才接 offer
+    var pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+    window['__pc_'+from]=pc;
+    pc.ontrack=function(){/* 上台者收观众流不需要 */};
+    pc.onicecandidate=function(e){if(e.candidate)socket.emit('gala_signal',{to:from,payload:{type:'candidate',candidate:e.candidate}});};
+    pc.onconnectionstatechange=function(){if(pc.connectionState==='closed'||pc.connectionState==='failed'){pc.close();delete window['__pc_'+from];}};
+    var l=localStream;l.getTracks().forEach(function(t){pc.addTrack(t,l);});
+    return pc.setRemoteDescription(new RTCSessionDescription({type:'offer',sdp:payload.sdp}))
+      .then(function(){return pc.createAnswer();})
+      .then(function(a){return pc.setLocalDescription(a).then(function(){return a;});})
+      .then(function(a){socket.emit('gala_signal',{to:from,payload:{type:'answer',sdp:a.sdp}});});
+  }
+  var pc2=window['__pc_'+from];
+  if(!pc2)return;
+  if(payload.type==='answer'&&payload.sdp)return pc2.setRemoteDescription(new RTCSessionDescription({type:'answer',sdp:payload.sdp})).then(function(){
+    var b=document.querySelector('.tile[data-sid="'+from+'"] .act-watch');if(b){b.textContent='观看中';b.disabled=true;}
+  });
+  if(payload.type==='candidate'&&payload.candidate)return pc2.addIceCandidate(payload.candidate).catch(function(){});
+}
+
+// ---- 上台 ----
+$('btnPub').onclick=function(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){say('此浏览器不支持摄像头（需 https 访问）',false);return;}
+  navigator.mediaDevices.getUserMedia({video:{width:{ideal:960}},audio:true})
+  .then(function(st){
+    localStream=st;$('me').srcObject=st;$('me').style.display='block';$('me').play().catch(function(){});
+    isPub=true;$('btnPub').disabled=true;$('btnStop').disabled=false;
+    if(mode==='relay'){
+      pendingStream=st;                      // 等 gala_joined 回名字后再推
+      socket.emit('gala_join',{role:'pub',cam:true,mic:true});
+      setTimeout(function(){ if(pendingStream){pendingStream=null;say('没拿到推流地址，已退回直连模式',false);mode='p2p';$('modePill').textContent='浏览器直连 P2P';} },4000);
+    }else{
+      socket.emit('gala_join',{role:'pub',cam:true,mic:true});
+      say('已进入直连模式，别人点「观看」即可连你',true);
+    }
+  }).catch(function(e){say('摄像头/麦克风打不开：'+e.message,false);});
+};
+
+// MediaMTX 的 WHIP/WHEP 走 HTTP Basic（源码 internal/auth/credentials.go 的
+// FromHTTP 读 Authorization: Basic），CORS 也已在 webrtcAllowOrigins 放行。
+// 口令由 /api/gala/stream 在登录后下发，不落前端源码。
+function authHeader(which){
+  var c=(which==='publish'?creds.publish:creds.view);
+  if(!c||!c.user||!c.pass)return {};
+  try{return {Authorization:'Basic '+btoa(c.user+':'+c.pass)};}catch(e){return {};}
+}
+function startWhip(st,name){
+  if(!name){say('服务端未分配推流地址',false);stopPub();return;}
+  if(!authHeader('publish').Authorization){say('没有推流口令：先在上方报名节目才能上台',false);stopPub();return;}
+  var url=streamBase+'/'+encodeURIComponent(name)+'/whip';
+  window.__whipName=name;
+  var pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  window.__whip=pc;pc.__whipUrl=url;
+  st.getTracks().forEach(function(t){pc.addTrack(t,st);});
+  pc.oniceconnectionstatechange=function(){
+    var s=pc.iceConnectionState;
+    if(s==='disconnected'||s==='failed'){say('与 mac 的连接断了，请检查 Tailscale 是否在线',false);stopPub();}
+  };
+  pc.createOffer().then(function(o){return pc.setLocalDescription(o).then(function(){return o;});})
+  .then(function(o){
+    return fetch(url,{method:'POST',headers:Object.assign({'Content-Type':'application/sdp'},authHeader('publish')),body:o.sdp});
+  }).then(function(r){
+    if(r.status===401)throw new Error('推流口令被拒(401)，请确认 mac 上 mediamtx.yml 的口令与服务器 .env 一致');
+    if(!r.ok)throw new Error('WHIP 返回 '+r.status);
+    return r.text();
+  }).then(function(sdp){
+    return pc.setRemoteDescription({type:'answer',sdp:sdp});
+  }).then(function(){
+    say('已推流到 mac，同学可以从 mac 拉你的画面 🎤',true);
+    publishNames();
+  }).catch(function(e){
+    say('推到 mac 失败（'+e.message+'）：确认 mac 上 mediamtx 已启动、手机已连同一 Tailscale',false);
+    stopPub();
+  });
+}
+// 汇聚模式下把「我这路流」的名字广播出去，别人直接 WHEP 拉
+function publishNames(){
+  // 流路径由服务端在 gala_join(role=pub) 时登记，这里只刷新在线列表
+  if(socket)socket.emit('gala_join',{role:'pub',cam:true,mic:true});
+}
+function whepPlay(tile,sid,btn){
+  var name=tile.getAttribute('data-stream')||'';
+  if(!name){if(btn){btn.textContent='无流';btn.disabled=true;}return;}
+  if(window['__whep_'+sid]){return;}   // 已在拉这路，别重复建 PeerConnection
+  var url=streamBase+'/'+encodeURIComponent(name)+'/whep';
+  if(btn){btn.textContent='连接中…';btn.disabled=true;}
+  var pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  window['__whep_'+sid]=pc;
+  pc.addTransceiver('video',{direction:'recvonly'});
+  pc.addTransceiver('audio',{direction:'recvonly'});
+  var v=tile.querySelector('video');
+  pc.ontrack=function(e){v.srcObject=e.streams[0];v.play().catch(function(){});if(btn){btn.textContent='播放中';}};
+  pc.oniceconnectionstatechange=function(){
+    var st=pc.iceConnectionState;
+    if(st==='failed'||st==='disconnected'){if(btn){btn.textContent='重试';btn.disabled=false;}delete window['__whep_'+sid];try{pc.close();}catch(err){}}
+  };
+  pc.createOffer().then(function(o){return pc.setLocalDescription(o).then(function(){return o;});})
+    .then(function(o){return fetch(url,{method:'POST',headers:Object.assign({'Content-Type':'application/sdp'},authHeader('view')),body:o.sdp});})
+    .then(function(r){if(!r.ok)throw new Error('WHEP '+r.status);return r.text();})
+    .then(function(sdp){return pc.setRemoteDescription({type:'answer',sdp:sdp});})
+    .catch(function(e){ /* 单格失败不影响别的格 */ if(btn){btn.textContent='连不上';btn.disabled=false;} });
+}
+
+function stopPub(){
+  isPub=false;$('btnPub').disabled=false;$('btnStop').disabled=true;$('me').style.display='none';
+  pendingStream=null;
+  if(window.__whip){try{var u=window.__whip.__whipUrl;if(u)fetch(u,{method:'DELETE',headers:authHeader('publish')}).catch(function(){});window.__whip.close();}catch(e){}window.__whip=null;}
+  Object.keys(window).forEach(function(k){if(k.indexOf('__whep_')===0||k.indexOf('__pc_')===0){try{window[k].close();}catch(e){}delete window[k];}});
+  if(localStream){localStream.getTracks().forEach(function(t){t.stop();});localStream=null;}
+  if(socket)socket.emit('gala_state',{cam:false,mic:false});
+}
+$('btnStop').onclick=stopPub;
+$('btnMic').onclick=function(){
+  if(!localStream)return;
+  var t=localStream.getAudioTracks()[0];if(!t)return;
+  t.enabled=!t.enabled;$('btnMic').textContent=t.enabled?'🔇 静音':'🔊 取消静音';
+};
+$('btnCam').onclick=function(){
+  if(!localStream)return;
+  var t=localStream.getVideoTracks()[0];if(!t)return;
+  t.enabled=!t.enabled;$('btnCam').textContent=t.enabled?'🙈 关摄像头':'👁 开摄像头';
+};
+$('btnReload').onclick=function(){if(socket)socket.emit('gala_join',{role:isPub?'pub':'view'});loadStatus();};
+
+window.addEventListener('pagehide',stopPub);
+// 用户名（做流路径用）
+fetch('/api/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(r){return r.json();})
+  .then(function(j){USER=j.username||'';}).catch(function(){});
+})();
+</script>
+</body>
+</html>

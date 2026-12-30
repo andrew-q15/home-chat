@@ -218,6 +218,44 @@ function reactionKeySafe(e) {
   return s;
 }
 
+// ---- 3b) CSP 组装 (2026-12-30 加元旦晚会汇聚源) ----
+// 联欢晚会的 WHIP/WHEP 是向 mac 那台汇聚机发 fetch(POST SDP)，
+// 而 connect-src 'self' 会把它拦死→ 表现为"点了上台没反应"。
+// 因此只有 /gala.html 这一个页面、且配置了 GALA_STREAM_BASE 时，
+// 才把那一个 origin 追加进 connect-src；其它页面的 CSP 与改动前逐字相同。
+// 说明：WebRTC 的媒体面（ICE/STUN/DTLS/SRTP）不走 fetch，不受 CSP 约束，
+// 需要放行的只是取/推 SDP 的那两次 HTTP 请求，故只动 connect-src。
+let RELAY_ORIGIN_CACHE = { raw: null, origin: '' };
+function relayOrigin() {
+  const raw = String(process.env.GALA_STREAM_BASE || '').trim();
+  if (RELAY_ORIGIN_CACHE.raw === raw) return RELAY_ORIGIN_CACHE.origin;
+  let origin = '';
+  try {
+    const u = new URL(raw);
+    // 只接受 http/https 且不含路径/凭据的干净 origin，防止把整段字符串灌进 CSP
+    if ((u.protocol === 'https:' || u.protocol === 'http:') && u.hostname &&
+        !u.pathname.replace(/\/$/, '') && !u.username && !u.search) {
+      origin = u.protocol + '//' + u.host;
+    }
+  } catch (e) { origin = ''; }
+  RELAY_ORIGIN_CACHE = { raw: raw, origin: origin };
+  return origin;
+}
+
+function cspFor(req) {
+  // script-src 里的 cdn.jsdelivr.net 是必需的: dashboard.html 从它加载 echarts.min.js
+  let csp =
+    "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; " +
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; " +
+    "connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'";
+  const p = (req && req.path) || '';
+  if (p === '/gala.html' || p === '/gala') {
+    const o = relayOrigin();
+    if (o) csp = csp.replace("connect-src 'self' ws: wss:", "connect-src 'self' ws: wss: " + o);
+  }
+  return csp;
+}
+
 // ---- 4) 静态资源安全响应头 + 上传目录去可执行化 (P1) ----
 // 根因: 注册用户可上传 evil.html, 经 /uploads/ 同源返回 Content-Type: text/html
 //       => 同源任意 JS, HttpOnly cookie 照样被同域脚本窃取。
@@ -227,11 +265,7 @@ function hardenStatic(app, UPLOAD_DIR) {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
     if (!res.getHeader('Content-Security-Policy')) {
-      // script-src 里的 cdn.jsdelivr.net 是必需的: dashboard.html 从它加载 echarts.min.js
-      res.setHeader('Content-Security-Policy',
-        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; " +
-        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; " +
-        "connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'");
+      res.setHeader('Content-Security-Policy', cspFor(req));
     }
     if (req.path.startsWith('/api/')) res.setHeader('X-Robots-Tag', 'noindex');
     next();
@@ -317,6 +351,8 @@ async function assertSafeUrlAsync(raw) {
 }
 
 module.exports = {
+  cspFor,
+  relayOrigin,
   nullDict,
   deepNull,
   guardBodyKeys,

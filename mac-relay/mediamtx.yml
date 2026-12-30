@@ -1,0 +1,87 @@
+# ============================================================
+# MediaMTX 汇聚配置 —— 跑在 mac 上，不跑在阿里云上
+# 作用：把「同学 → mac → 观众」的视频流收在 mac 这台常在线主机上。
+#       阿里云服务器只发文本信令（谁上台了、流叫什么），不碰一个视频字节。
+#
+# 键名已对着官方 mediamtx.yml (main 分支, 924 行) 逐个核过；
+# 之前草稿里 readProtocols / publishProtocols / readUnusedDuration /
+# publishMaxReaders 这几个键在 MediaMTX 里并不存在，写了会直接启动失败，已删除。
+# ============================================================
+
+logLevel: info
+logDestinations: [stdout]
+
+# ── 只开用得到的协议，其余关掉缩小面 ──
+rtsp: false
+rtmp: false
+srt: false
+hls: true
+hlsAddress: :8447         # 留 HLS：同学手机连不上 WebRTC 时可退回看 hls 切片
+api: false           # 不需要远程管理接口，别开
+metrics: false
+
+# ── WebRTC(WHIP 推流 / WHEP 拉流) ──
+webrtc: true
+# WHIP/WHEP 的 HTTP 端口。用 8445：8889 在本机已被 openclaw 占用
+webrtcAddress: :8445
+# 由 tailscale serve 在 8445 上终止 TLS，这里保持明文回环即可
+webrtcEncryption: false
+# 浏览器会带 Origin 做预检，跨源 fetch 必须放行（限到站点域名更安全，见 README）
+webrtcAllowOrigins: ['*']
+# ICE gather/握手超时：手机 5G + NAT 场景留足时间
+webrtcSTUNGatherTimeout: 8s
+webrtcHandshakeTimeout: 20s
+webrtcTrackGatherTimeout: 5s
+# 媒体走 UDP，tailscale serve 不代理 UDP：
+# 但同学与 mac 在同一个 Tailnet 内，可直连 mac 的 100.x 地址，所以照常可用
+# WebRTC 媒体面走 UDP（和 WHIP 的 HTTP 端口分开）
+webrtcLocalUDPAddress: :8446
+# 若某些同学所在网络封 UDP（部分 5G/公司网），把下面这行取消注释，
+# ICE 会自动退到 TCP，此时 tailscale serve 的 TCP 代理就能承载媒体流。
+# 代价：TCP 上视频延迟更高、卡顿更多，作为兜底而不是默认。
+# webrtcLocalTCPAddress: :8448
+# 让候选里一定带上 mac 的 Tailnet IP（utun 接口名各系统不同，显式加最稳）
+webrtcIPsFromInterfaces: true
+webrtcAdditionalHosts: []      # ← 安装脚本会把 mac 的 100.x 地址写进来
+
+# ── 鉴权 ──────────────────────────────────────────────────────
+# ⚠ 默认配置里有一条 `- user: any` 允许任意路径 publish+read，
+#   等于任何人知道 URL 就能推流/偷看别人的画面。下面整段覆盖掉它。
+#   口令由橘域网服务端在同学登录后通过 /api/gala/stream 下发（见 README 第 4 步），
+#   两边取值必须一致。
+authMethod: internal
+authInternalUsers:
+  # 1) 未登录者：什么都不给（覆盖默认的 any 放行）
+  - user: any
+    pass:
+    ips: []
+    permissions: []
+
+  # 2) 上台推流（口令 = mac .env 里的 GALA_MTX_PUBLISH_PASS）
+  - user: publisher
+    pass: REPLACE_WITH_PUBLISH_PASS
+    ips: []
+    permissions:
+      - action: publish
+        path: ~^gala-
+
+  # 3) 观众拉流
+  - user: viewer
+    pass: REPLACE_WITH_VIEW_PASS
+    ips: []
+    permissions:
+      - action: read
+        path: ~^gala-
+      - action: playback      # HLS 回退需要
+        path: ~^gala-
+
+# ── 路径：只放行 gala- 前缀（名字由橘域网服务端按登录名生成）──
+pathDefaults:
+  source: publisher
+  record: false
+
+paths:
+  # 这里只用官方文档化的 all_others（官方配置样例里唯一确定的写法）。
+  # 「只允许 gala- 前缀」这件事由上面 authInternalUsers 的 path 正则负责收紧——
+  # 那处的 ~ 前缀是官方注释第 80 行明确支持的写法，我不在未确认的语法定格处冒险。
+  all_others:

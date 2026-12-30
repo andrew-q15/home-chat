@@ -969,6 +969,7 @@ body *, body *::before, body *::after {
             <button id="links-btn" onclick="window.location.href='/links.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🔗 网址分享</button>
             <button id="kitchen-btn" onclick="window.location.href='/kitchen.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">👨‍🍳 赛博厨房</button>
             <button id="invite-code-btn" onclick="copyInviteLink()" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🎁 邀请同学（送100🍊）</button>
+            <button id="gala-btn" onclick="window.location.href='/gala.html'" style="margin-top:8px; padding:8px 10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%">🎪 元旦联欢晚会</button>
   <a href="/snacks.html" style="padding:6px 12px; text-decoration:none; font-size:.85em">零食柜</a>
             <button id="checkin-btn" onclick="doCheckin()" style="width:100%; margin-bottom:8px; padding:8px; border-radius:6px; cursor:pointer; font-weight:bold">📅 每日签到</button>
             <a href="/orange-chat-host.apk" download style="display:block; width:100%; margin-top:8px; padding:8px; border-radius:6px; text-align:center; text-decoration:none; font-size:13px; font-weight:bold">📱 下载安卓客户端</a>
@@ -1057,6 +1058,23 @@ body *, body *::before, body *::after {
         window.toast ? window.toast('网络错误', 2500) : alert('网络错误');
       }
     };
+    // [2026-12-30 元旦] 晚会入口显示当前阶段（直播中/倒计时/已结束）
+    (function(){
+      var b = document.getElementById('gala-btn');
+      if (!b) return;
+      fetch('/api/gala/status', {cache:'no-store'}).then(function(r){return r.json();}).then(function(j){
+        if (!j || !j.ok) return;
+        if (j.phase === 'live') {
+          b.textContent = '🔴 晚会直播中（剩' + (j.endsInText || '正在') + '）';
+          b.style.background = 'var(--btn)'; b.style.color = 'var(--btn-ink)'; b.style.fontWeight = '700';
+        } else if (j.phase === 'before') {
+          b.textContent = '🎪 晚会 ' + (j.startsInText || '即将') + '后开始';
+        } else {
+          b.textContent = '🎪 元旦联欢晚会（已结束·可看节目单）';
+        }
+      }).catch(function(){});
+    })();
+
     (function(){
       var now = new Date();
       var y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate();
@@ -4526,31 +4544,48 @@ document.addEventListener('dblclick', (e) => {
     if (!running) return;
     var i, mean = 0;
     /* ① 倾角平滑(EMA): 水面"跟随设备方向"是渐进的, 手机抖动不会瞬间甲过去 */
-    tilt += (tiltTarget - tilt)*.12;
+    tilt += (tiltTarget - tilt)*.10;
     var rad = tilt*Math.PI/180;
     body.style.setProperty('--tilt', tilt.toFixed(2)+'deg');
     gx = Math.sin(rad); gy = Math.cos(rad);
     var slope = Math.tan(-rad);
-    /* ② 高度场: 参数经数值仿真标定(kp=.10/kc=.12/damp=.82)——
-       旧版 kp=.014 跟不上倾角(水不跟手机方向), damp=.93+大冲量注入
-       在持续晃动下发散(实测 Infinity), 即"波纹越来越大" */
+    /* ② 高度场 —— [2026-12-30 修"波纹越来越大"]
+       旧写法有两个储能泉，都会让晃动时波幅只涨不落：
+         a) `v[i] = (v[i] + acc)*.82` 里 acc 的驱动目标 slope 是**随倾角来回扫的**，
+            而弹簧自身有固有周期；用户手持时抖动的频率很容易压在这个周期上，
+            形成受迫共振，能量每帧都往一个方向加。
+         b) 下面的钳位只压 h、不动 v：h 被压在 cap 上时 v 还在往上攒,
+            倾角一回落就把攒下的速度整个甩出去 → 反向再撞 cap, 形成极限环。
+            宽屏(W/H 大, cap=0.15H 比倾角线峰值还低)时尤其明显。
+       现在: 驱动项对倾角做低通 + 加"波峰破碎"非线性阻尼(越陡刹得越狠,
+       等价于真实水面起浪/翻沫) + 速度硬上限, 三重保证波幅有界且必回落。 */
+    var kp = .10, kc = .10;
     for (i=0;i<N;i++){
       var target = slope * (i/(N-1)*W - W/2);
       var l = h[i>0?i-1:0], r = h[i<N-1?i+1:N-1];
-      var acc = (target - h[i])*.10 + (l + r - 2*h[i])*.12;
-      v[i] = (v[i] + acc)*.82;
-      h[i] += v[i];
+      var acc = (target - h[i])*kp + (l + r - 2*h[i])*kc;
+      var vi = (v[i] + acc) * .78;
+      // 破碎阻尼: 相对静水线的斜率越大, 能耗越多(线性项 .78 之外的额外刹车)
+      var steep = Math.abs(vi) / 6 + Math.abs(h[i]-target) / 260;
+      vi *= (1 - Math.min(.14, steep*steep*2.2e-2*60));   // 幅度翻倍→刹車×4，保证收敛
+      // 速度硬上限：任何输入都不可能把能量攒到失控
+      if (vi >  14) vi =  14; else if (vi < -14) vi = -14;
+      v[i] = vi;
+      h[i] += vi;
       mean += h[i];
     }
     /* ③ 零漂移: 减去均值, 水"总量守恒", 只换形状不整层涨落 */
     mean /= N;
     for (i=0;i<N;i++) h[i] -= mean;
-    /* ④ 轻微空间平滑, 磨掉高频锯齿 */
-    for (i=0;i<N;i++) hh[i] = ((i>0?h[i-1]:h[i]) + h[i]*2 + (i<N-1?h[i+1]:h[i])) * .25;
+    /* ④ 空间平滑(比旧版稍强), 磨掉高频锯齿 */
+    for (i=0;i<N;i++) hh[i] = (h[i]*.4 + (i>0?h[i-1]:h[i])*.3 + (i<N-1?h[i+1]:h[i])*.3);
     for (i=0;i<N;i++) h[i] = hh[i];
-    /* ⑤ 安全钳位(仿真已证明正常不触发, 纯兜底) */
+    /* ⑤ 钳位：压 h 的同时必须吃掉同向速度, 否则就是上面那个极限环 */
     var cap = H*.15;
-    for (i=0;i<N;i++){ if (h[i]>cap) h[i]=cap; else if (h[i]<-cap) h[i]=-cap; }
+    for (i=0;i<N;i++){
+      if (h[i] >  cap){ h[i] =  cap; if (v[i] > 0) v[i] = 0; }
+      else if (h[i] < -cap){ h[i] = -cap; if (v[i] < 0) v[i] = 0; }
+    }
     ctx.clearRect(0,0,W,H);
     ctx.beginPath();
     ctx.moveTo(0, H*.5 + h[0]);
@@ -4564,6 +4599,7 @@ document.addEventListener('dblclick', (e) => {
     for (i=1;i<N;i++) ctx.lineTo(i/(N-1)*W, H*.5+h[i]);
     ctx.strokeStyle = pal.line; ctx.lineWidth = 1.6; ctx.stroke();
     /* 水滴粒子：受重力加速，入水时把冲量喂给高度场，形成水花 */
+    var splashBudget = 1.2;   // 本帧允许注入水体的总冲量
     ctx.fillStyle = pal.dot;
     for (var k=0;k<parts.length;k++){
       var p = parts[k];
@@ -4572,8 +4608,11 @@ document.addEventListener('dblclick', (e) => {
       var sy = surfaceAt(p.x);
       if (p.y >= sy){
         var idx = Math.max(0,Math.min(N-1,Math.round(p.x/W*(N-1))));
-        /* 冲量只喂局部 3 格且幅度封顶: 旧版单格 2.6 的强注入是发散共振的主因 */
-        var imp = Math.min(.6, p.vy*.12);
+        /* [2026-12-30] 冲量本身封 +0.4（旧 .6），且整帧所有粒子的注入总量再封一次
+           预算：手机切后台再回来时粒子会一次性集体入水，那种突发注入
+           正是"波纹突然变大然后收不住"的直接推手。 */
+        var imp = Math.min(.4, Math.min(.6, p.vy*.12), splashBudget);
+        splashBudget -= imp;
         v[idx] += imp;
         if (idx>0) v[idx-1] += imp*.5;
         if (idx<N-1) v[idx+1] += imp*.5;
@@ -4581,6 +4620,8 @@ document.addEventListener('dblclick', (e) => {
         p.vx = (Math.random()-.5)*.6; p.vy = Math.random()*.3;
       }
       if (p.x < 0 || p.x > W){ p.vx *= -.8; p.x = Math.max(0,Math.min(W,p.x)); }
+      // 落点若已在水面下(窗口尺寸变化/水面被抬到它上方), 直接重生, 不做零高度注入
+      if (p.y > H*.92){ p.y = H*.20; p.vy = 0; }
       ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,6.2832); ctx.fill();
     }
     raf = requestAnimationFrame(frame);
