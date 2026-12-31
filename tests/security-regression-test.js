@@ -257,6 +257,41 @@ const msgs = (got) => got.filter(g => g[0] === 'message').map(g => g[1]);
     t('[同源] 未列入名单的接口不受影响(证明不是全局误拦截)', ctl.code !== 403, ctl.code);
   }
 
+  /* ==== [2026-12-31] 错误响应不得泄露堆栈/绝对路径 ==== */
+  {
+    /* 背静：错误中间件只护得到“注册在它之前”的路由。本站 center.js 的几十个
+       router 在 3117 行才挂载，而旧错误中间件在 2845 行——它们抛错会落到
+       Express 默认处理器，直接返回 **HTML + 完整堆栈**（含 /home/deploy/home-chat 绝对路径）🍿
+       生产旧版实测可复现：/api/avatar 传错字段名→ MulterError 堆页外汄。 */
+    const leaky = (s) => /node_modules|MulterError|at [A-Za-z_$.]+ \(|\/home\/deploy|\/private\/tmp|<html|Cannot GET/i.test(String(s || ''));
+    const withType = async (method, p, headers, body) => {
+      const r = await fetch(BASE + p, { method, headers: headers || {}, body });
+      const txt = await r.text();
+      return { code: r.status, ct: r.headers.get('content-type') || '', txt };
+    };
+
+    // 1) 全局纪律：错误响应必须是 JSON。注意坏 JSON 是在 express.json（文件顶部）
+    //    就报错的，本来就能被旧处理器接住——本条只钉“统一返 JSON”这个契约，
+    //    真正会泄的是下面第 2 条（在 3117 行之后的路由内部抛错）🍿
+    const e1 = await withType('POST', '/api/bounty/create', { 'Content-Type': 'application/json' }, '{bad json');
+    t('[泄露] 错误响应统一返 JSON（不返 HTML 错误页）', !/text\/html/.test(e1.ct) && !leaky(e1.txt), e1.code + ' ' + e1.ct + ' ' + e1.txt.slice(0, 70));
+
+    // 2) 生产实测过的确切用例：上传字段名传错
+    const u = await newUser('lk');
+    const fd = new FormData();
+    fd.append('wrongfield', new Blob([Buffer.from('x')], { type: 'image/png' }), 'x.png');
+    const e2 = await withType('POST', '/api/avatar', { Authorization: u.token }, fd);
+    t('[泄露] /api/avatar 错字段不泄路径/堆栈', !/text\/html/.test(e2.ct) && !leaky(e2.txt), e2.code + ' ' + e2.ct + ' ' + e2.txt.slice(0, 90));
+    // 上传类客户端错误应该是 4xx，不该谎称“服务器内部错误”误导同学重试
+    t('[归位] Multer 客户端错误归为 4xx（不是 500）', e2.code >= 400 && e2.code < 500, e2.code);
+
+    // 3) 不存在的路径：Express 默认就是返回一个简短的 "Cannot GET" 页，
+    //    它**不含堆栈**，属正常（不是本项要防的泄露）；这里只断言它没被错归成 500。
+    const e3 = await withType('GET', '/no-such-page-xyz', {});
+    t('[泄露] 未知路径保持 404（不被错误处理弄成 500）', e3.code === 404, e3.code);
+    t('[泄露] 未知路径不泄绝对路径/堆栈', !/node_modules|\/home\/deploy|\/private\/tmp|at [A-Za-z_$.]+ \(/i.test(e3.txt), e3.txt.slice(0, 70));
+  }
+
   console.log('\n===== 安全回归测试: ' + pass + '/' + (pass + fail) + ' 通过 =====');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('FATAL', e); process.exit(2); });

@@ -20,6 +20,13 @@ const PROTO_KEYS = new Set(['__proto__', 'constructor', 'toString', 'valueOf', '
   '__lookupGetter__', '__lookupSetter__', 'length', 'name']);
 SEC.sanitizeUpstreamHeaders(app); // 启用 PROXY_SHARED_SECRET 后: 无密钥的伪造 X-Real-IP 一律作废
 const io = new Server(server);
+/* [2026-12-31] 压掉误报的泄漏告警：本站「一个功能一个 router，各自注册自己的
+   io.on('connection')」，实测已达 15 个（board/chalk/drawguess/duel/fps/gala/invite/
+   poll/radar/radio/screen-share/snake… + server.js 本身 2 个），超过 Node 默认的 10，
+   每次启动刷一行 MaxListenersExceededWarning🍿 这是架构的正常代价，不是泄漏：
+   监听器总数固定，不随连接数增长🍿 直接调到 64 并在此留记录，
+   以后同学再加带 socket 的模块不会又被警告误导去乱“修”🍿 */
+io.setMaxListeners(64);
 
 /* [2026-12-28 安全回归修复] 安全响应头必须最早装。
    之前 SEC.hardenStatic 挂在 XMAS.mount 之后，而圣诞中间件在活动期里会
@@ -2842,10 +2849,14 @@ function getUsers(channel) {
 // 全局错误处理：永远返回 JSON
 
 
-app.use((err, req, res, next) => {
-  console.error('服务端错误:', err.message);
-  res.status(err.status || 500).json({ ok: false, msg: err.message || '服务器错误' });
-});
+/* [2026-12-31] 这里不再自己回响应，改成 **一律转交给文件末尾的 finalErrorHandler**🍿
+   原先两个问题：
+   1) 它直接把 `err.message` 当成响应回去，而 500 的 message 常带绝对路径
+      （`ENOENT: open '/home/deploy/home-chat/…'`），等于自己泄露路径；
+   2) Express 只让**第一个**匹配的错误中间件处理，所以它护住了自己前面的路由，
+      却护不到 3117 行才挂载的 center 路由——同一个站两种行为，最难查🍿
+   收口成一个：所有错误只走 finalErrorHandler，统一分级+统一日志🍿 */
+app.use((err, req, res, next) => next(err));
 
 // ============ Orange Network 情报局 ============
 // ============ 情报局 KPI ============
@@ -3129,6 +3140,46 @@ mountAllFeatures(app, io, {
   callAI,
   config,
 });
+
+/* ============ [2026-12-31] 织尾错误兜底：必须挂在**所有**路由之后 ============
+   原本只有一个错误中间件（在 2845 行），而 center.js 的全部路由在 3117 行才挂载。
+   Express 的错误中间件只护得到「注册在它之前」的路由——
+   所以上传/头像/小说/金库… 几十个 center 路由根本没被它盖到，
+   它们的未捕获异常会落到 Express 默认处理器，把 **HTML + 完整堆栈**直接吐给客户端。
+   生产实测（旧版同一结构）：/api/avatar 传错字段名就返回
+   MulterError: Unexpected file field … at /home/deploy/home-chat/node_modules/multer/index.js:123:19
+   ——绝对路径 + 依赖位置 + 代码结构全部泄露（渗透报告 P2 补录）。
+   实测复现命令（隔离副本）：curl 'localhost:3185/api/__throw_test?b=%7Boops'
+   → HTTP 500 / text-html / 1286 字节，包含 thrower.js:3 与 node_modules 全路径。
+   ⚠ 形参必须是 (err, req, res, next) 四个：Express 靠形参个数识别错误中间件，
+     写成三个会被当成普通中间件，**静默不生效**（最阴的坑）。
+   */
+app.use(function finalErrorHandler(err, req, res, next) {
+  /* [2026-12-31] 响应已开头时不能再写 body。这里**故意不调 next(err)**：
+     本站没设 NODE_ENV（= development），Express 默认错误处理器会渲染 HTML 堆栈页；
+     靠“headersSent 时 finalhandler 只会 destroy 连接”这种内部行为兜安全太脆，
+     直接主动中止，语义明确🍿 */
+  if (res.headersSent) {
+    console.error('[服务端错误] 响应已发送，中止连接: ' + (req && req.method) + ' ' + (req && req.originalUrl) + ': ' + (err && err.message));
+    try { res.destroy ? res.destroy() : res.socket && res.socket.destroy(); } catch (e) {}
+    return;
+  }
+  console.error('[服务端错误] ' + (req && req.method) + ' ' + (req && req.originalUrl) + ': ' + (err && err.stack ? err.stack : err));
+  const status = Number(err && err.status) || Number(err && err.statusCode) || 500;
+  /* [2026-12-31] Multer 的上传错误不带 status，一律会被归成 500，
+     给用户回“服务器内部错误，请稍后重试”是误导（实际是他传错字段/超大）。
+     按 Multer 自己的 code 归位到 4xx；堆栈仍然只进日志，不外泄。 */
+  const ecode = String((err && err.code) || '');
+  const clientUploadErr = /_LIMIT$|^LIMIT_|UNSUPPORTED_FILE_TYPE|UNEXPECTED_FILE|FIELD_VALUE_TOO_LONG/.test(ecode);
+  const finalStatus = clientUploadErr ? (ecode === 'LIMIT_FILE_SIZE' ? 413 : 400) : status;
+  // <500 是调用方能自己修的错（如 JSON 格式错、上传字段名错），回原文才有用；
+  // >=500 是我们的错，message 常带绝对路径（如 ENOENT: open '/home/deploy/…'），只能给通用文案。
+  const msg = finalStatus < 500
+    ? String((err && err.message) || '请求格式错误').slice(0, 200)
+    : '服务器内部错误，请稍后重试';
+  res.status(finalStatus).json({ ok: false, msg: msg });
+});
+
 const PORT = Number(process.env.PORT) || 3000;
 /* [2026-12-28] 监听地址可配，默认保持 0.0.0.0 不改行为（线上现网就是它）。
    渗透报告 P1-3 提到「3000 端口公网直挂」——服务器上建议直接写 BIND_HOST=127.0.0.1，
