@@ -83,6 +83,17 @@ pm2 logs orange-chat --lines 30 --nostream
 
 ## 2. 验收（逐条）
 ```bash
+# ⑧ 错误响应不再外泄堆栈（本包新增修复，对应渗透报告 P2 补录）
+#   旧行为：上传字段名传错 → 服务端返 text-html，内容包含
+#   `/home/deploy/home-chat/node_modules/multer/index.js:123:19` 等绝对路径+堆栈🍿
+#   ❗必须带**已登录 token** 才能验到：未登录会被 requireAuth 先拦成 401，根本走不到上传错误分支🍿
+TOK=<粘贴一个已登录同学的 token>
+printf x > /tmp/probe.png        # 自己造探针文件，不依赖 /etc/hostname（macOS 上没这个路径）
+curl -s -D /tmp/eh.txt -o /tmp/eb.txt -X POST localhost:3000/api/avatar -H "Authorization: $TOK" -F "wrongfield=@/tmp/probe.png"
+grep -i '^HTTP\|^content-type' /tmp/eh.txt      # 期望：400 + application/json（旧版是 500 + text/html）
+cat /tmp/eb.txt                                  # 期望：{"ok":false,"msg":"Unexpected file field"}
+grep -cE 'node_modules|MulterError|/home/deploy|at [a-z]+ \(' /tmp/eb.txt   # 必须是 0
+
 curl -s localhost:3000/api/version | head -c 200        # version 必须 = 包内 COMMIT
 
 # ① P0 修复：原型键必须全 401（频道名要 URL 编码，否则 Node 判 400 是假阳性）
@@ -128,7 +139,7 @@ done   # 期望：200 / 200 / **403**（本地实测已确认该结果）
 ```
 
 ## 3. 晚会要能真的开视频，还需要两步（不在服务器上）
-❗ **时间已紧迫：晚会窗口 12-31 15:00 已开始，线上 `/gala.html` 仍是 404**——不部署晚会功能就用不了，§1 的部署请优先做🍿
+⚠ **晚会窗口 12-31 15:00 已开始，线上 `/gala.html` 仍是 404**——不部署晚会功能就用不了，§1 的部署请优先做🍿
 1. **在 mac 上**跑 `bash mac-relay/setup-mac-relay.sh`（详见 `mac-relay/README.md`），它会打印三行环境变量。
 2. 把这三行写进**服务端** `.env` 后 `pm2 restart orange-chat`：
    `GALA_STREAM_BASE` / `GALA_MTX_PUBLISH_PASS` / `GALA_MTX_VIEW_PASS`
