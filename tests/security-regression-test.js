@@ -239,6 +239,24 @@ const msgs = (got) => got.filter(g => g[0] === 'message').map(g => g[1]);
   r = await raw('GET', '/api/balance', H);
   t('[回归] 登出后 token 真失效', r.code === 401, r.code);
 
+  /* ==== [2026-12-31] 写型 GET 的同源门禁（cookie 改成 SameSite=Lax 的配套约束）==== */
+  {
+    const w = await newUser('sg');
+    const WH = { Authorization: w.token };
+    // 守卫覆盖的三个接口必须都在，否则“加了但没挂”会静默失效
+    for (const p of ['/api/bottle/pick', '/api/fortune/today', '/api/invite-code']) {
+      const blocked = await raw('GET', p, Object.assign({}, WH, { 'Sec-Fetch-Site': 'cross-site' }));
+      t('[同源] ' + p + ' 跳站被拦 403', blocked.code === 403, blocked.code + ' ' + (blocked.txt || '').slice(0, 60));
+      const normal = await raw('GET', p, WH); // 测试客户端不发 Sec-Fetch-Site
+      t('[同源] ' + p + ' 无该头时 fail-open（不误伤老浏览器/现有用例）', normal.code !== 403, normal.code);
+      const same = await raw('GET', p, Object.assign({}, WH, { 'Sec-Fetch-Site': 'same-origin' }));
+      t('[同源] ' + p + ' same-origin 放行', same.code !== 403, same.code);
+    }
+    // 反向控制：未被守卫的普通 GET 不该受影响
+    const ctl = await raw('GET', '/api/food/channels', Object.assign({}, WH, { 'Sec-Fetch-Site': 'cross-site' }));
+    t('[同源] 未列入名单的接口不受影响(证明不是全局误拦截)', ctl.code !== 403, ctl.code);
+  }
+
   console.log('\n===== 安全回归测试: ' + pass + '/' + (pass + fail) + ' 通过 =====');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('FATAL', e); process.exit(2); });

@@ -28,12 +28,19 @@ function setTokenCookie(res, token) {
   const parts = [
     `${COOKIE_NAME}=${encodeURIComponent(token)}`,
     'HttpOnly',
-    'SameSite=Strict',
+    'SameSite=Lax',      // [2026-12-30 修复] Strict → Lax：Strict 在部分跨站跳转(如从书签/外链进入)时不携带 cookie，导致刷新后丢登录态
     'Path=/',
     `Max-Age=${COOKIE_MAX_AGE_DAYS * 86400}`,
   ];
-  // https 访问时加 Secure（Tailscale serve / 反代 https）
-  if (res.req && (res.req.secure || (res.req.headers['x-forwarded-proto'] || '').includes('https'))) {
+  // [2026-12-30 修复] nginx 反代场景：Node.js 看到的是 HTTP 连接，必须信任 X-Forwarded-Proto。
+  // 同时增加 X-Forwarded-Ssl 检测，兼容更多反代配置。
+  const req = res.req;
+  const isHttps = !!(req && (
+    req.secure ||
+    (req.headers['x-forwarded-proto'] || '').includes('https') ||
+    req.headers['x-forwarded-ssl'] === 'on'
+  ));
+  if (isHttps) {
     parts.push('Secure');
   }
   const prev = res.getHeader('Set-Cookie');
@@ -45,7 +52,7 @@ function setTokenCookie(res, token) {
 function clearTokenCookie(res) {
   const prev = res.getHeader('Set-Cookie');
   const arr = Array.isArray(prev) ? prev.slice() : (prev ? [prev] : []);
-  arr.push(`${COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+  arr.push(`${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
   res.setHeader('Set-Cookie', arr);
 }
 

@@ -104,14 +104,28 @@ function info(rootDir) {
   return cached;
 }
 
-/** uptime / serverTime 每次现算，让 /api/version 的时间字段是活的 */
+/**
+ * uptime / serverTime / files 每次现算，让 /api/version 的运行时字段是活的。
+ *
+ * [2026-12-31 修复] 原来只有 uptime/serverTime 现算，files 直接继承 info() 的
+ * 进程内永久缓存 → 报告的是「开机后第一次调用那一刻」的 mtime/size，冻结至进程结束。
+ * 实测后果：我据此误报了一次「data.json 2.6 天未写盘 = P0 数据事故」，
+ * 而它只是缓存快照；真实写盘一直正常。诊断工具自己说谎比 bug 更危险。
+ * 版本/git 等真·不变量仍走缓存（它们只在重启后才变）。
+ */
 function liveInfo(rootDir) {
   const base = info(rootDir);
   const now = Date.now();
+  const root = rootDir || __dirname;
   return Object.assign({}, base, {
     uptimeSec: Math.round((now - base.bootTime) / 1000),
     serverTime: now,
     serverTimeISO: new Date(now).toISOString(),
+    files: {
+      data: fileStamp(root, 'data.json'),
+      writings: fileStamp(root, 'writings.json'),
+      lobster: fileStamp(root, 'lobster.json'),
+    },
   });
 }
 

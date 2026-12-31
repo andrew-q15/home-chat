@@ -127,6 +127,41 @@ function guardBodyKeys(app) {
   });
 }
 
+/**
+ * [2026-12-31] 会改磁盘状态的 GET 路由的同源门禁。
+ *
+ * 背景: cookie 的 SameSite 从 Strict 改成 Lax 是为了修“跨站跳转/书签进入时不带 cookie
+ * 导致刷新后丢登录态”。Lax 允许顶层导航(含跨站)携带 cookie, 于是“GET 却写盘”的接口
+ * 就多了被跨站导航触发的可能。
+ *
+ * 实现: 只看 Sec-Fetch-Site。它由浏览器自动加入、页面 JS 无法伪造。
+ * ❗故意 fail-open: 头缺失时放行。该站用户分布在手机/平板/老版本内核上,
+ * 老浏览器不发这个头; 若 fail-close 会把真用户拒登(拿安全换可用性)。
+ * 而 CSRF 本来就必须发生在“会发该头的现代浏览器”里, 所以只驳 cross-site
+ * 已经封住实际攻击面。
+ */
+function sameOriginWrite(paths) {
+  const set = new Set(paths);
+  return (req, res, next) => {
+    const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (site === 'cross-site') {
+      console.warn('[安全] 拦截跨站触发的写型 GET:', req.path, clientIpTrusted(req));
+      return res.status(403).json({ ok: false, msg: '请从站内打开该功能' });
+    }
+    next();
+  };
+}
+
+function stateChangingGetGuard(app, paths) {
+  const mw = sameOriginWrite(paths);
+  const set = new Set(paths);
+  app.use((req, res, next) => {
+    if (req.method !== 'GET') return next();
+    if (!set.has(req.path)) return next();
+    return mw(req, res, next);
+  });
+}
+
 // ---- 1) 反代信任修正: 只有 nginx(127.0.0.1) 追加的 XFF 最后一跳可信 ----
 // 原实现取 XFF 第一个值 => 攻击者自填假 IP, 登录限速形同虚设(实测 8 连错全部 200)。
 function clientIpTrusted(req) {
@@ -356,6 +391,8 @@ module.exports = {
   nullDict,
   deepNull,
   guardBodyKeys,
+  sameOriginWrite,
+  stateChangingGetGuard,
   findPoisonKey,
   msgUrlSafe,
   coord,

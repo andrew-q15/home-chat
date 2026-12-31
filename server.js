@@ -35,6 +35,12 @@ require("./racing-router")(io);
 app.use(express.json({ limit: "1mb" }));
 SEC.guardBodyKeys(app); // [2026-12-29] 拦 req.body/query/params 里的 __proto__ 等毒键
 
+/* [2026-12-31] cookie 已从 SameSite=Strict 改成 Lax（修“刷新/书签进入后丢登录态”），
+   Lax 允许顶层导航携带 cookie，所以全站把「GET 但会写盘」的接口单独挂同源门禁。
+   这三条是括号配对精确审计出来的（不是猜的）：捞漂流瓶、今日运势、邀请码首次记账。
+   头缺失时 fail-open，老内核手机浏览器不受影响。 */
+SEC.stateChangingGetGuard(app, ['/api/bottle/pick', '/api/fortune/today', '/api/invite-code']);
+
 // ============ 鉴权加固：cookie 兜底（旧 token 方式完全兼容） ============
 const authHard = require('./auth-hardening');
 const XMAS = require('./xmas-theme'); // 圣诞装饰（2026 已下线，保留代码备明年复用）
@@ -575,7 +581,20 @@ function saveState() {
       const slim = { ...state, histories: _slimHistories(state.histories) };
       fs.writeFileSync(DATA_FILE, JSON.stringify(slim));
     } catch (e) { console.error('saveState error:', e); }
-  }, 2000); // 2 秒防抖，防高频写盘
+  }, 500); // [2026-12-30 修复] 从 2s 缩短到 500ms，减少重启丢数据窗口
+}
+
+// [2026-12-30 关键修复] token 变更(登录/注册/注销)后立即同步写盘，不等 debounce。
+// 旧逻辑: login → saveState() → 2s debounce → 期间服务器重启 → token 全丢 → 用户必须重登。
+// 新逻辑: login → saveTokensImmediate() → 立即写盘 → 重启也不丢。
+function saveTokensImmediate() {
+  state.tokens = tokens;
+  state.tokenTimes = tokenTimes;
+  if (saveStateTimer) { clearTimeout(saveStateTimer); saveStateTimer = null; }
+  try {
+    const slim = { ...state, histories: _slimHistories(state.histories) };
+    fs.writeFileSync(DATA_FILE, JSON.stringify(slim));
+  } catch (e) { console.error('[token持久化] 立即写盘失败:', e.message); }
 }
 
 // 消息里值为 null/undefined/空对象 的字段(每条 ~12 个)写入时剪掉:
@@ -816,9 +835,8 @@ app.post('/api/register', authHard.rateLimitAuth, (req, res) => {
 
   const token = crypto.randomBytes(32).toString('hex');
   tokens[token] = username;
-  saveState();
   tokenTimes[token] = Date.now();
-  saveState();
+  saveTokensImmediate(); // [2026-12-30] 立即写盘，防重启丢 token
   authHard.setTokenCookie(res, token);
   // 经邀请链接注册成功 → 结算邀请奖励（同网去重/上限在路由内）
   let inviteReward = 0, inviteMsg = null;
@@ -857,9 +875,8 @@ app.post('/api/login', authHard.rateLimitAuth, (req, res) => {
 
     const token = crypto.randomBytes(32).toString('hex');
     tokens[token] = username;
-  saveState();
     tokenTimes[token] = Date.now();
-    saveState();
+    saveTokensImmediate(); // [2026-12-30] 立即写盘，防重启丢 token
     authHard.loginOk(req);
     console.log('[登录] 成功:', username);
     authHard.setTokenCookie(res, token);
@@ -905,7 +922,8 @@ app.post('/api/tailscale-login', (req, res) => {
 
   const token = crypto.randomBytes(32).toString('hex');
   tokens[token] = username;
-  saveState();
+  tokenTimes[token] = Date.now();
+  saveTokensImmediate(); // [2026-12-30] 立即写盘
   authHard.setTokenCookie(res, token);
   res.json({ ok: true, token, username, isAdmin: !!user.isAdmin, isSuperAdmin: !!user.isSuperAdmin });
 });
@@ -913,7 +931,7 @@ app.post('/api/tailscale-login', (req, res) => {
 // 退出登录：吊销当前 token + 清 cookie
 app.post('/api/logout', (req, res) => {
   const token = req.headers.authorization;
-  if (token && tokens[token]) { delete tokens[token]; if (tokenTimes[token]) delete tokenTimes[token]; saveState(); }
+  if (token && tokens[token]) { delete tokens[token]; if (tokenTimes[token]) delete tokenTimes[token]; saveTokensImmediate(); } // [2026-12-30] 立即写盘
   authHard.clearTokenCookie(res);
   res.json({ ok: true });
 });
@@ -927,7 +945,7 @@ app.post('/api/admin/revoke-sessions', (req, res) => {
   }
   const target = (req.body || {}).username;
   if (!target || !state.users[target]) return res.json({ ok: false, msg: '用户不存在' });
-  const n = authHard.revokeUserSessions({ tokens, tokenTimes, state, saveState }, target);
+  const n = authHard.revokeUserSessions({ tokens, tokenTimes, state, saveState: saveTokensImmediate }, target);
   try { if (typeof kickUser === 'function') kickUser(target); } catch (e) { /* 未在线 */ }
   res.json({ ok: true, revoked: n, msg: `已吊销 ${target} 的 ${n} 个会话` });
 });
@@ -2582,14 +2600,15 @@ function handleCommand(socket, text) {
     case 'ban':
       t.banned = true; saveState();
       for (const [tk, un] of Object.entries(tokens)) if (un === target) { delete tokens[tk]; delete tokenTimes[tk]; }
+      saveTokensImmediate(); // [2026-12-30] 封禁后 token 变更立即写盘
       kickUser(target);
       io.emit('system_all', `${name} 封禁了 ${target}`);
       break;
     case 'unban': t.banned = false; saveState(); io.emit('system_all', `${name} 解除了 ${target} 的封禁`); break;
     case 'delete':
       for (const [tk, un] of Object.entries(tokens)) if (un === target) { delete tokens[tk]; delete tokenTimes[tk]; }
+      delete state.users[target]; saveTokensImmediate(); // [2026-12-30] 删号后 token 变更立即写盘
       kickUser(target);
-      delete state.users[target]; saveState();
       io.emit('system_all', `${name} 删除了账户 ${target}`);
       break;
     default: socket.emit('error_msg', `未知命令 /${cmd}`);
