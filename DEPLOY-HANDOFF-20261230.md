@@ -1,8 +1,9 @@
 # 部署交接 · 2026-12-30（安全加固 + 元旦六项功能，合并上线）
 
-**线上当前版本**：`33efae7`（⚠ 12-29 发现的 P0 仍未关闭；⚠ 另含 3 个「静默部分失效」的路由级 bug，本包已修，见 §0.0）
-**本包版本**：以包内 `COMMIT` 文件为准（部署后用 `/api/version` 对账）
-**包**：`~/orange-chat-deploy-20261230.tar.gz`（以重打后包内 `COMMIT` 文件为准；已核实不含 data.json / .env / 头像 / 上传）
+**线上当前版本**：`33efae7`（已确认：剥掉服务端注入的版本徐章后，线上 `index.html` 与 `33efae7` 的该文件**逐字节一致**，uptime 67h 未重启）
+⚠ **晚会窗口已于 12-31 15:00 开始，但线上 `/gala.html` 仍是 404**——不部署晚会功能就用不了。🍿
+**本包版本**：`38a722c`（= 包内 `COMMIT` 文件，部署后用 `/api/version` 对账）
+**包**：`~/orange-chat-deploy-20261231.tar.gz`（1.1MB / 206 文件；另同内容也刷进了 `~/orange-chat-deploy-20261230.tar.gz`，两个包戳都是 `38a722c`）。已解包核实不含 data.json / .env / lobster.json / 头像 / 上传 / node_modules。
 **一次部署同时带上**：12-29 的安全修复（P0 原型链鉴权绕过等 12 项）+ 本轮元旦功能🍿
 
 ## 0.0 本包额外修掉的 3 个「静默部分失效」bug（重要：它们不会让服务起不来，但会让部分功能悄悄 404/500）
@@ -24,6 +25,35 @@ pm2 logs orange-chat --lines 40 --nostream | grep -E '挂载失败|已挂载'   
 ```
 
 ## 0. 红线（与 12-29 那份相同，别跳过）
+
+### 0.1 ❗先做这一步：记录部署前的媒体文件数量（防重演 12-28 那次误删）
+实测发现：线上 `public/uploads` 与 `public/avatars` 里，**旧文件 404、新文件 200**🍿
+抽查样本（仍可在服务器上复核）：
+| 文件 | 上传时间 | 现在 |
+|---|---|---|
+| uploads/…862f2438.webm | 12-26 14:08 | **404** |
+| uploads/…0a6d8c97.jpg | 12-26 14:08 | **404** |
+| uploads/…f4610ab8.jpg | 12-28 13:41 | **404** |
+| uploads/…feba4ce2.webm | 12-28 13:42 | **404** |
+| avatars/u-b848b3f3-…png | 更早 | **404** |
+| avatars/u-54ab2ac1-…png | 更早 | **404** |
+| uploads/…aa562c0d.webm | 12-28 **14:30** | 200 |
+| uploads/…9a292f79.webm | 12-30 14:20 | 200 |
+| uploads/（本次诊断新传）| 12-31 | 200 |
+分界点就是服务进程启动时间 **12-28 13:49:46**🍿 磁盘没满（5MB 上传实测成功），所以不是写失败。
+**最可能**是上次部署的 `rsync --delete` 没 exclude 这两个目录（尚未上服务器核实，列为待验）🍿
+用户已说明有专用 pm2 备份服务可恢复数据，所以这里**只需保证本次不再删一次**：
+```bash
+cd /home/deploy/home-chat
+echo "部署前: uploads=$(ls public/uploads 2>/dev/null | wc -l) avatars=$(ls public/avatars 2>/dev/null | wc -l) stickers=$(ls public/stickers 2>/dev/null | wc -l)"
+ls public/uploads | wc -l > /tmp/pre-uploads.cnt
+```
+部署完立即再数一次，**数量只能变多不能变少**；变少了就是 exclude 没生效，马上停手用备份恢复：
+```bash
+echo "部署后: uploads=$(ls public/uploads | wc -l) avatars=$(ls public/avatars | wc -l)  (部署前 $(cat /tmp/pre-uploads.cnt))"
+```
+
+### 0.2 其余红线
 - 先备份：`cp data.json data.json.bak-$(date +%H%M); cp lobster.json lobster.json.bak-$(date +%H%M); cp egg-bird.json egg-bird.json.bak-$(date +%H%M)`
 - `rsync --delete` 的 exclude 必须包含**全部**数据 json 与 `public/uploads public/avatars public/stickers public/list-icons node_modules .env`。不确定就别用 `--delete`（本轮没有需要删除的文件）。
 - 杀进程前核 cwd（`pm2 describe orange-chat`），别 `pkill -f "node server.js"`。
@@ -80,9 +110,25 @@ curl -s -D - -o /dev/null localhost:3000/index.html | grep -o "connect-src[^;]*"
 #   未配置：两行应完全相同；配了 mac 地址后：只有 gala 那行多出 https://mac…:8445
 
 node tools/probe.js --base=http://127.0.0.1:3000 --mutate --heartbeat=31   # 期望 0 失败
+
+# ⑥ 登录态跨重启不丢（本包新增）
+#   部署前后各看一眼 uptime：重启后同学的旧 token 仍应可用，不该全员重登。
+curl -s localhost:3000/api/version | python3 -c "import sys,json;d=json.load(sys.stdin);print('boot',d['bootISO'],'uptime',d['uptimeSec'])"
+curl -s localhost:3000/api/version | python3 -c "import sys,json;d=json.load(sys.stdin);print('data.json mtime',d['files']['data']['mtime'],'size',d['files']['data']['size'])"
+#   注意：旧版（33efae7）这个 mtime 是**开机瞬间的冻结快照**，不会变；
+#   本包已修成实时值——部署后它应该随写盘不断前移。别拿旧版的“mtime 不变”当成写盘故障。
+
+# ⑦ 写型 GET 的同源门禁（本包新增，cookie 改 SameSite=Lax 的配套）
+for p in /api/bottle/pick /api/fortune/today /api/invite-code; do
+  printf "%-22s 无头=%s  same-origin=%s  cross-site=%s\n" "$p" \
+    "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: <真人token>" localhost:3000$p)" \
+    "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: <真人token>" -H 'Sec-Fetch-Site: same-origin' localhost:3000$p)" \
+    "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: <真人token>" -H 'Sec-Fetch-Site: cross-site' localhost:3000$p)"
+done   # 期望：200 / 200 / **403**（本地实测已确认该结果）
 ```
 
 ## 3. 晚会要能真的开视频，还需要两步（不在服务器上）
+❗ **时间已紧迫：晚会窗口 12-31 15:00 已开始，线上 `/gala.html` 仍是 404**——不部署晚会功能就用不了，§1 的部署请优先做🍿
 1. **在 mac 上**跑 `bash mac-relay/setup-mac-relay.sh`（详见 `mac-relay/README.md`），它会打印三行环境变量。
 2. 把这三行写进**服务端** `.env` 后 `pm2 restart orange-chat`：
    `GALA_STREAM_BASE` / `GALA_MTX_PUBLISH_PASS` / `GALA_MTX_VIEW_PASS`
